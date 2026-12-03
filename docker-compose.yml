@@ -7,8 +7,16 @@
 # Usage (from this folder):
 #   1. copy .env.example to .env and edit the password
 #   2. docker compose up --build
-#   3. open http://localhost:8000
+#   3. open http://localhost:8001
+#
+# This file also works unchanged when it is pulled in by the parent compose file
+# at ../docker-compose.yml, because every path below is relative to this folder.
+# Running it on its own starts the music server without a Cloudflare tunnel,
+# which is what you want for local testing.
 # =============================================================================
+
+# Explicit project name: Compose can't use the dots in the folder name.
+name: music-f1forhelp-dev
 
 services:
   music-server:
@@ -18,10 +26,16 @@ services:
     # Settings come from the .env file next to this compose file.
     env_file: .env
 
-    # Host port : container port. MUSIC_PORT in .env lets you move the host port
-    # if 8000 is already used by another service on your PC.
+    # Host port : container port. Bound to loopback only, like the api service,
+    # because public access goes through the Cloudflare tunnel rather than
+    # through this port. Drop the "127.0.0.1:" part to reach it from another
+    # machine on the local network.
+    #
+    # The host port is 8001 because the api service already uses 8000 on this
+    # machine, and two containers cannot share one host port. MUSIC_PORT in
+    # .env overrides it.
     ports:
-      - "${MUSIC_PORT:-8000}:8000"
+      - "127.0.0.1:${MUSIC_PORT:-8001}:8000"
 
     volumes:
       # The music library is a BIND MOUNT so the files show up as a normal
@@ -39,3 +53,9 @@ services:
 # WARNING: `docker compose down -v` deletes these volumes (and the database).
 volumes:
   music-db:
+    # The explicit name matters. Without it, Docker prefixes the volume with the
+    # Compose project name, which differs depending on whether this file is run
+    # on its own or through the parent compose file - so each way of starting it
+    # would get its own separate, empty database. A fixed name means one
+    # database either way.
+    name: music-db

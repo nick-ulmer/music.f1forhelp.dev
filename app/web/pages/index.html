@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Music Server</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <div class="container">
+
+    <header class="top">
+      <h1>Music Server</h1>
+      <div class="row">
+        <a class="button secondary small" href="/docs" target="_blank">API docs</a>
+        <form method="post" action="/logout">
+          <button class="secondary small" type="submit">Log out</button>
+        </form>
+      </div>
+    </header>
+
+    <!-- Add a track ---------------------------------------------------- -->
+    <section class="card">
+      <h2>Add tracks</h2>
+      <form id="add-form" class="stack">
+        <textarea id="url" rows="3" required
+          placeholder="Paste one or more URLs, one per line. Playlist links add every track in the playlist."></textarea>
+        <div><button id="add-button" type="submit">Add</button></div>
+      </form>
+      <p id="add-error" class="error hidden"></p>
+    </section>
+
+    <!-- Recent downloads ----------------------------------------------- -->
+    <section class="card hidden" id="jobs-card">
+      <h2>Downloads</h2>
+      <div id="jobs"></div>
+    </section>
+
+    <!-- Library -------------------------------------------------------- -->
+    <section class="card">
+      <h2>Library <span id="count" class="muted"></span></h2>
+      <div class="table-tools">
+        <input id="search" type="search" placeholder="Search title, artist or album">
+        <a class="button secondary" href="/downloads/zip">Download all (zip)</a>
+        <a class="button secondary" href="/database">Database (.db)</a>
+        <a class="button secondary" href="/database.csv">Database (.csv)</a>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr id="tracks-head"></tr>
+          </thead>
+          <tbody id="tracks"></tbody>
+        </table>
+      </div>
+      <p id="empty" class="muted hidden">No tracks yet. Paste a URL above to add tracks.</p>
+    </section>
+
+  </div>
+
+  <!-- The column chooser's panel. It sits here, outside the table, because the
+       table scrolls sideways and would clip a panel placed inside it. app.js
+       positions it under the "Columns" button in the table header. -->
+  <div id="columns-panel" class="menu-panel hidden" role="group" aria-label="Columns to show"></div>
+
+  <!-- The player. It is fixed to the bottom of the SCREEN (not the end of the
+       page), so it stays in place while the library scrolls behind it. It is
+       hidden until the first time a track is played. -->
+  <div id="player" class="player hidden" role="region" aria-label="Player">
+    <button id="player-toggle" class="player-toggle" type="button" aria-label="Play">
+      <span id="player-toggle-icon" aria-hidden="true">&#9654;</span>
+    </button>
+
+    <div class="player-track">
+      <div id="player-title" class="player-title"></div>
+      <div id="player-message" class="player-message hidden"></div>
+    </div>
+
+    <span id="player-elapsed" class="player-time">0:00</span>
+    <!-- A native range input: it already supports dragging, clicking anywhere
+         on the track to jump there, and the arrow keys. -->
+    <input id="player-seek" class="player-seek" type="range"
+           min="0" max="0" step="0.1" value="0" aria-label="Seek">
+    <span id="player-total" class="player-time">0:00</span>
+
+    <button id="player-close" class="player-close secondary small" type="button"
+            aria-label="Close player">&#10005;</button>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

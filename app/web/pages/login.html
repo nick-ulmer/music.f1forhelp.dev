@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Music Server - Login</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <main class="login-box">
+    <section class="card">
+      <h1>Music Server</h1>
+      <!-- A normal HTML form: the browser POSTs the password to /login and the
+           server redirects to the main page (or back here with ?error=1). -->
+      <form method="post" action="/login">
+        <input type="password" name="password" placeholder="Password"
+               autocomplete="current-password" autofocus required>
+        <p id="error" class="error hidden">Wrong password.</p>
+        <button type="submit">Log in</button>
+      </form>
+    </section>
+  </main>
+
+  <script>
+    // Show the error line when the server redirected back with ?error=1.
+    if (new URLSearchParams(location.search).get("error")) {
+      document.getElementById("error").classList.remove("hidden");
+    }
+  </script>
+</body>
+</html>

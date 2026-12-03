@@ -1,0 +1,8 @@
+# Not needed in the image (data and secrets must never be baked into it).
+.env
+data/
+__pycache__/
+*.pyc
+.venv/
+venv/
+.git/

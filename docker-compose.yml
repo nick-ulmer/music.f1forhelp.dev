@@ -1,0 +1,41 @@
+# =============================================================================
+# music-server / docker-compose.yml
+# =============================================================================
+# Runs the music server: builds the image from the Dockerfile in this folder and
+# wires up its port, volumes and environment.
+#
+# Usage (from this folder):
+#   1. copy .env.example to .env and edit the password
+#   2. docker compose up --build
+#   3. open http://localhost:8000
+# =============================================================================
+
+services:
+  music-server:
+    # Build the image from this folder (the Dockerfile lives here).
+    build: .
+
+    # Settings come from the .env file next to this compose file.
+    env_file: .env
+
+    # Host port : container port. MUSIC_PORT in .env lets you move the host port
+    # if 8000 is already used by another service on your PC.
+    ports:
+      - "${MUSIC_PORT:-8000}:8000"
+
+    volumes:
+      # The music library is a BIND MOUNT so the files show up as a normal
+      # folder (./data/music) that you can open in Explorer, back up, or copy.
+      - ./data/music:/data/music
+      # The SQLite database (and the auto-generated session secret) live in a
+      # Docker NAMED VOLUME. SQLite is faster and more reliable on a Docker
+      # volume than on a Windows bind mount (file locking is the usual problem).
+      - music-db:/data/db
+
+    # Restart automatically after a crash or a reboot, unless you stop it by hand.
+    restart: unless-stopped
+
+# Named volumes are managed by Docker. Inspect with `docker volume ls`.
+# WARNING: `docker compose down -v` deletes these volumes (and the database).
+volumes:
+  music-db:

@@ -1,0 +1,265 @@
+/* ==========================================================================
+   style.css - shared styles for the login page and the main page.
+   Plain CSS, no framework. Colours are CSS variables so light and dark mode
+   (chosen automatically from the operating system setting) share one layout.
+   ========================================================================== */
+
+:root {
+  --bg: #f6f6f4;
+  --surface: #ffffff;
+  --text: #1c1c1a;
+  --muted: #6b6b66;
+  --border: #dcdcd6;
+  --accent: #2f6f4e;
+  --accent-text: #ffffff;
+  --danger: #b3261e;
+  --ok: #2f6f4e;
+  --radius: 8px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #141413;
+    --surface: #1e1e1c;
+    --text: #ecece8;
+    --muted: #9a9a93;
+    --border: #353532;
+    --accent: #5fb88a;
+    --accent-text: #0e1a13;
+    --danger: #f2827a;
+    --ok: #5fb88a;
+  }
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+/* ---- Layout ------------------------------------------------------------- */
+.container { max-width: 980px; margin: 0 auto; padding: 24px 16px 64px; }
+
+header.top {
+  display: flex; align-items: center; justify-content: space-between;
+  margin-bottom: 24px;
+}
+header.top h1 { font-size: 20px; margin: 0; }
+
+section.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 16px;
+  margin-bottom: 20px;
+}
+section.card h2 { font-size: 16px; margin: 0 0 12px; }
+
+/* ---- Form controls ------------------------------------------------------ */
+input[type="text"], input[type="url"], input[type="password"], input[type="search"], textarea {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+button, a.button {
+  display: inline-block;
+  padding: 9px 16px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--accent);
+  color: var(--accent-text);
+  font: inherit;
+  cursor: pointer;
+  text-decoration: none;
+}
+button:disabled { opacity: 0.5; cursor: default; }
+button.secondary, a.button.secondary {
+  background: transparent; color: var(--text); border-color: var(--border);
+}
+button.danger { background: transparent; color: var(--danger); border-color: var(--border); }
+button.small, a.button.small { padding: 4px 10px; font-size: 13px; }
+
+.stack { display: flex; flex-direction: column; gap: 8px; }
+textarea { font-family: inherit; resize: vertical; }
+.job .detail { font-size: 13px; color: var(--muted, inherit); white-space: pre-line; }
+.row { display: flex; gap: 8px; align-items: center; }
+.row > input { flex: 1; }
+
+.muted { color: var(--muted); }
+.error { color: var(--danger); }
+.hidden { display: none; }
+
+/* ---- Jobs list ---------------------------------------------------------- */
+.job {
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 12px;
+}
+.job:first-child { border-top: none; }
+.job .url { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.job .state { font-size: 13px; }
+.job .state.done { color: var(--ok); }
+.job .state.failed { color: var(--danger); }
+.bar { grid-column: 1 / -1; height: 4px; background: var(--border); border-radius: 2px; overflow: hidden; }
+.bar > div { height: 100%; background: var(--accent); width: 0; transition: width 0.3s; }
+
+/* ---- Track table -------------------------------------------------------- */
+.table-tools { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
+.table-tools input[type="search"] { flex: 1; min-width: 180px; }
+
+.table-wrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 8px 10px; border-top: 1px solid var(--border); white-space: nowrap; }
+th { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; border-top: none; }
+td.title { white-space: normal; min-width: 180px; }
+td.actions { display: flex; gap: 6px; justify-content: flex-end; }
+
+/* ---- Column chooser ----------------------------------------------------- */
+/* The panel is position: fixed so the table's sideways scrolling cannot clip
+   it; app.js sets its top/left from the button's position on screen. */
+.menu-panel {
+  position: fixed;
+  z-index: 40;   /* above the player bar, so the list is never hidden by it */
+  padding: 8px 4px;
+  min-width: 200px;
+  overflow-y: auto;   /* app.js sets max-height to the room available */
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 35%);
+  display: flex;
+  flex-direction: column;
+}
+/* Needed because the `display: flex` above would otherwise beat the plain
+   `.hidden` utility class (same specificity, defined earlier in this file). */
+.menu-panel.hidden { display: none; }
+.menu-panel label {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 6px 12px;
+  border-radius: var(--radius);
+  cursor: pointer;
+  white-space: nowrap;
+  font-size: 14px;
+}
+.menu-panel label:hover { background: var(--border); }
+.menu-panel input { accent-color: var(--accent); }
+
+th.actions-head { text-align: right; }
+td.wrap { white-space: normal; word-break: break-all; min-width: 220px; }
+
+/* ---- Player ------------------------------------------------------------- */
+/* Fixed to the bottom of the screen, so it floats over the page instead of
+   sitting at the end of it. The body padding below keeps the last row of the
+   library from being stuck underneath the bar. */
+.player {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  box-shadow: 0 -4px 16px rgb(0 0 0 / 12%);
+}
+.player.hidden { display: none; }
+body.player-open { padding-bottom: 76px; }
+
+.player-toggle {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  font-size: 15px;
+  line-height: 1;
+  border-radius: 50%;
+}
+.player-track { flex: none; width: 240px; min-width: 0; }
+.player-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.player-message { font-size: 13px; color: var(--danger); }
+.player-message.hidden { display: none; }
+
+.player-time {
+  flex: none;
+  font-size: 13px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;  /* stops the bar jiggling as digits change */
+  min-width: 42px;
+  text-align: center;
+}
+
+/* The seek bar. The track and handle are drawn per browser engine, so both the
+   WebKit/Blink and the Firefox pseudo-elements are styled to match. */
+.player-seek {
+  flex: 1;
+  min-width: 80px;
+  width: auto;        /* overrides the full-width rule shared by the inputs */
+  padding: 0;
+  border: none;
+  background: transparent;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+}
+.player-seek::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--border);
+}
+.player-seek::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--border);
+}
+.player-seek::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;   /* centres the handle on the 4px track */
+  border-radius: 50%;
+  background: var(--accent);
+  border: none;
+}
+.player-seek::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: none;
+}
+.player-seek:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+
+.player-close {
+  flex: none;
+  background: transparent;
+  color: var(--text);
+  border-color: var(--border);
+}
+
+/* On a narrow screen the name moves onto its own line above the controls. */
+@media (max-width: 640px) {
+  .player { flex-wrap: wrap; }
+  .player-track { order: -1; width: 100%; }
+}
+
+/* ---- Login page --------------------------------------------------------- */
+.login-box { max-width: 340px; margin: 18vh auto 0; }
+.login-box h1 { font-size: 20px; margin: 0 0 16px; }
+.login-box button { width: 100%; margin-top: 12px; }

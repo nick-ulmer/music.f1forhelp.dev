@@ -1,0 +1,17 @@
+# Secrets
+.env
+
+# Runtime data (music files live here via the bind mount)
+data/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

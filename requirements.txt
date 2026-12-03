@@ -1,0 +1,16 @@
+# Web framework and server
+fastapi>=0.115
+uvicorn[standard]>=0.30
+# Needed by FastAPI/Starlette to read the HTML login form
+python-multipart>=0.0.9
+# Required by Starlette's SessionMiddleware (signed login cookie)
+itsdangerous>=2.2
+
+# Audio download. The [default] extra pulls in yt-dlp-ejs, the helper that
+# YouTube extraction needs together with a JavaScript runtime (Deno, which the
+# Dockerfile installs). yt-dlp breaks often when sites change, so rebuild the
+# image with --no-cache now and then to pick up the latest version.
+yt-dlp[default]
+
+# Reading and writing ID3 / MP4 / Ogg tags
+mutagen>=1.47

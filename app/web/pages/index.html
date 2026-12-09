@@ -16,11 +16,11 @@
         <button id="tab-button-playlists" class="tab" type="button">Playlists</button>
       </nav>
       <div class="row">
-        <a class="button secondary small" href="/docs" target="_blank">API docs</a>
-        <form method="post" action="/logout">
-          <button class="secondary small" type="submit">Log out</button>
-        </form>
+        <button id="log-button" class="secondary small" type="button">Log <span id="log-unread" class="badge hidden"></span></button>
+        <button id="app-menu-button" class="secondary small menu-button" type="button" aria-label="More">⋮</button>
       </div>
+      <!-- Log out is a form POST; the ⋮ menu submits this form. -->
+      <form id="logout-form" method="post" action="/logout" class="hidden"></form>
     </header>
 
     <div id="tab-library">
@@ -28,46 +28,78 @@
     <section class="card">
       <h2>Add tracks</h2>
       <form id="add-form" class="stack">
-        <textarea id="url" rows="3" required
+        <textarea id="url" rows="2" required
           placeholder="Paste one or more URLs, one per line. Playlist links add every track in the playlist. New tracks go to _INTAKE."></textarea>
         <div><button id="add-button" type="submit">Add</button></div>
       </form>
       <p id="add-error" class="error hidden"></p>
     </section>
 
-    <!-- Recent downloads ----------------------------------------------- -->
+    <!-- Recent downloads: running/queued jobs always shown, finished ones
+         folded away under a toggle. -->
     <section class="card hidden" id="jobs-card">
-      <h2>Downloads</h2>
+      <div class="card-head">
+        <h2>Downloads</h2>
+        <button id="jobs-menu-button" class="secondary small menu-button" type="button" aria-label="Download options">⋮</button>
+      </div>
       <div id="jobs"></div>
+      <button id="jobs-finished-toggle" class="link-button hidden" type="button"></button>
+      <div id="jobs-finished" class="hidden"></div>
     </section>
 
     <!-- Library -------------------------------------------------------- -->
-    <section class="card">
-      <h2>Library <span id="count" class="muted"></span></h2>
-      <div class="table-tools">
-        <input id="search" type="search" placeholder="Search title, artist, album, folder or ID">
-        <a class="button secondary" id="zip-link" href="/downloads/zip">Download shown (zip)</a>
-        <a class="button secondary" href="/database">Database (.db)</a>
-        <a class="button secondary" href="/database.csv">Database (.csv)</a>
-        <select id="add-target" aria-label="Playlist that + Playlist adds to">
-          <option value="">+ Playlist adds to…</option>
-        </select>
+    <section class="card library-card">
+      <!-- Stays at the top of the screen while the list scrolls. -->
+      <div class="toolbar">
+        <div class="toolbar-row">
+          <input id="search" type="search" placeholder="Search title, artist, album, folder or ID">
+          <button id="filters-button" class="secondary" type="button" aria-expanded="false" aria-controls="filters">Filters <span id="filters-count" class="badge hidden"></span></button>
+          <button id="library-menu-button" class="secondary menu-button" type="button" aria-label="Library options">⋮</button>
+        </div>
+        <div class="toolbar-row chips">
+          <button id="intake-chip" class="chip" type="button" aria-pressed="false">Intake</button>
+          <button id="mode-chip" class="chip" type="button" aria-pressed="false">Playlist mode</button>
+          <span id="count" class="muted"></span>
+        </div>
+        <!-- Filters panel. Every list is filled by app.js from the database. -->
+        <div id="filters" class="filters hidden">
+          <label>Folder <select id="filter-folder"><option value="">All folders</option></select></label>
+          <label>Status
+            <select id="filter-status">
+              <option value="">All except deleted</option>
+              <option value="active">Active</option>
+              <option value="intake">Intake</option>
+              <option value="archived">Archived</option>
+              <option value="deleted">Deleted</option>
+              <option value="all">Everything</option>
+            </select>
+          </label>
+          <label>Genre <select id="filter-genre"><option value="">All genres</option></select></label>
+          <label>Album <select id="filter-album"><option value="">All albums</option></select></label>
+          <label>Sort
+            <select id="filter-sort">
+              <option value="path">Folder and file name</option>
+              <option value="added">Recently added</option>
+              <option value="updated">Recently changed</option>
+              <option value="title">Title</option>
+              <option value="artist">Artist</option>
+              <option value="album">Album</option>
+              <option value="folder">Folder, then title</option>
+              <option value="length">Longest first</option>
+            </select>
+          </label>
+          <button id="filters-reset" class="link-button" type="button">Reset filters</button>
+        </div>
+        <!-- Playlist mode: each row gets a + at the far left. -->
+        <div id="mode-banner" class="mode-banner hidden">
+          <span>Adding to</span>
+          <select id="mode-target" aria-label="Playlist to add to"></select>
+          <button id="mode-undo" class="secondary small" type="button" disabled>Undo last</button>
+          <button id="mode-exit" class="secondary small" type="button">Done</button>
+        </div>
       </div>
-      <!-- Filters. Every list is filled by app.js from the database. -->
-      <div class="filters">
-        <select id="filter-folder" aria-label="Folder"><option value="">All folders</option></select>
-        <select id="filter-status" aria-label="Status">
-          <option value="">All except deleted</option>
-          <option value="active">Active</option>
-          <option value="intake">Intake</option>
-          <option value="archived">Archived</option>
-          <option value="deleted">Deleted</option>
-          <option value="all">Everything</option>
-        </select>
-        <select id="filter-genre" aria-label="Genre"><option value="">All genres</option></select>
-        <select id="filter-album" aria-label="Album"><option value="">All albums</option></select>
-      </div>
-      <div class="table-wrap">
+
+      <div id="table-view" class="table-wrap">
         <table>
           <thead>
             <tr id="tracks-head"></tr>
@@ -75,7 +107,10 @@
           <tbody id="tracks"></tbody>
         </table>
       </div>
+      <!-- Phone layout: one two-line card per track instead of the table. -->
+      <div id="card-view" class="card-list hidden"></div>
       <p id="empty" class="muted hidden">No tracks match.</p>
+      <button id="show-more" class="secondary show-more hidden" type="button"></button>
     </section>
     </div>
 
@@ -105,6 +140,7 @@
               <div class="row pl-meta">
                 <label class="check"><input id="pl-sync" type="checkbox"> Sync to devices</label>
                 <span id="pl-status" class="muted"></span>
+                <button id="pl-play" class="secondary small" type="button">▶ Play</button>
                 <a id="pl-download" class="button secondary small" href="#">Download .m3u8</a>
               </div>
               <div class="muted small-text">File: <span id="pl-file"></span></div>
@@ -145,10 +181,12 @@
        page), so it stays in place while the library scrolls behind it. It is
        hidden until the first time a track is played. -->
   <div id="player" class="player hidden" role="region" aria-label="Player">
+    <button id="player-prev" class="player-skip secondary" type="button" aria-label="Previous track">⏮</button>
     <button id="player-toggle" class="player-toggle" type="button" aria-label="Play">
       <span id="player-toggle-icon" aria-hidden="true">&#9654;</span>
     </button>
 
+    <button id="player-next" class="player-skip secondary" type="button" aria-label="Next track">⏭</button>
     <div class="player-track">
       <div id="player-title" class="player-title"></div>
       <div id="player-message" class="player-message hidden"></div>
@@ -226,10 +264,30 @@
         <button id="ed-confirm-no" class="secondary" type="button">No</button>
       </div>
       <div class="editor-actions">
+        <button id="ed-prev" class="secondary" type="button" aria-label="Previous track">‹ Previous</button>
+        <button id="ed-next" class="secondary" type="button" aria-label="Next track">Next ›</button>
+        <span class="spacer"></span>
         <button id="ed-cancel" class="secondary" type="button">Close without saving</button>
         <button id="ed-submit" type="submit">Submit</button>
       </div>
     </form>
+  </dialog>
+
+  <!-- One popup used by every ⋮ button; app.js fills and positions it. -->
+  <div id="menu-popup" class="menu-panel menu-popup hidden" role="menu"></div>
+
+  <!-- Activity log: everything the page did or failed to do, newest first.
+       Kept in this browser (last 300 entries). -->
+  <dialog id="log-dialog" class="editor log-dialog" aria-labelledby="log-heading">
+    <div class="card-head">
+      <h2 id="log-heading">Activity log</h2>
+      <div class="row">
+        <button id="log-clear" class="secondary small" type="button">Clear log</button>
+        <button id="log-close" class="secondary small" type="button">Close</button>
+      </div>
+    </div>
+    <ol id="log-list" class="log-list"></ol>
+    <p id="log-empty" class="muted hidden">Nothing logged yet.</p>
   </dialog>
 
   <script src="/static/app.js"></script>

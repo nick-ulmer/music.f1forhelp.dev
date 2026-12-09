@@ -12,8 +12,13 @@
      archive, back to _INTAKE and delete are all done there
    - Cancel button on queued and running downloads
    - the Playlists tab: manual playlists (create, rename, archive, sync,
-     reorder, remove) and the folder playlist switches; "+ Playlist" on each
-     library row adds the track to the playlist chosen above the table
+     reorder, remove, play) and the folder playlist switches
+   - playlist mode: a + at the left of each library row adds the track to
+     the playlist chosen in the banner (Undo last, ✓ for tracks already in it)
+   - toolbar: search, Filters panel (with sort), Intake button, ⋮ menus;
+     search, filters and sort are remembered in this browser
+   - phone layout (two-line cards), rows drawn in batches of 100
+   - the activity log (Log button): everything done or failed, kept here
 
    Security note: every piece of text that came from the server (titles,
    artists, URLs, error messages) is inserted with textContent, never
@@ -251,16 +256,135 @@ function makeColumnsButton() {
   return button;
 }
 
-// --- Filters ----------------------------------------------------------------
+// --- Activity log -----------------------------------------------------------
+// Everything the page does or fails to do is written here, newest first, so
+// it can be looked at later (Log button, top right). Kept in this browser.
+
+const LOG_KEY = "music-activity-log-v1";
+const LOG_LIMIT = 300;
+const logButton = document.getElementById("log-button");
+const logUnread = document.getElementById("log-unread");
+const logDialog = document.getElementById("log-dialog");
+let logEntries = [];
+let unreadCount = 0;
+try { logEntries = JSON.parse(localStorage.getItem(LOG_KEY) || "[]"); } catch (_) { logEntries = []; }
+
+/** Add a line to the activity log. kind: "info" or "error". */
+function logEvent(message, kind = "info") {
+  logEntries.unshift({ at: new Date().toISOString(), kind, message: String(message) });
+  logEntries.length = Math.min(logEntries.length, LOG_LIMIT);
+  try { localStorage.setItem(LOG_KEY, JSON.stringify(logEntries)); } catch (_) { /* ignore */ }
+  unreadCount += 1;
+  logUnread.textContent = String(unreadCount);
+  logUnread.classList.remove("hidden");
+  if (logDialog.open) renderLog();
+}
+
+function renderLog() {
+  const list = document.getElementById("log-list");
+  list.replaceChildren(...logEntries.map((entry) => {
+    const item = el("li", entry.kind === "error" ? "error" : "");
+    const time = el("time", "", new Date(entry.at).toLocaleString([], {
+      month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" }));
+    time.dateTime = entry.at;
+    item.append(time, el("span", "", entry.message));
+    return item;
+  }));
+  document.getElementById("log-empty").classList.toggle("hidden", logEntries.length > 0);
+}
+
+logButton.addEventListener("click", () => {
+  unreadCount = 0;
+  logUnread.classList.add("hidden");
+  renderLog();
+  logDialog.showModal();
+});
+document.getElementById("log-close").addEventListener("click", () => logDialog.close());
+document.getElementById("log-clear").addEventListener("click", () => {
+  logEntries = [];
+  try { localStorage.removeItem(LOG_KEY); } catch (_) { /* ignore */ }
+  renderLog();
+});
+
+// --- ⋮ menus ----------------------------------------------------------------
+// One popup element serves every ⋮ button. openMenu() fills it with items
+// ({label, action} or {label, href, download}) and places it by the button.
+
+const menuPopup = document.getElementById("menu-popup");
+let menuOwner = null;
+
+function openMenu(button, items) {
+  if (menuOwner === button) { closeMenu(); return; }
+  closeMenu();
+  menuOwner = button;
+  menuPopup.replaceChildren(...items.map((item) => {
+    let node;
+    if (item.href) {
+      node = el("a", item.danger ? "danger" : "", item.label);
+      node.href = item.href;
+      if (item.download) node.setAttribute("download", "");
+      if (item.newTab) node.target = "_blank";
+      node.addEventListener("click", () => closeMenu());
+    } else {
+      node = el("button", item.danger ? "danger" : "", item.label);
+      node.type = "button";
+      node.addEventListener("click", () => { closeMenu(); item.action(); });
+    }
+    node.setAttribute("role", "menuitem");
+    return node;
+  }));
+  menuPopup.classList.remove("hidden");
+  const rect = button.getBoundingClientRect();
+  const panel = menuPopup.getBoundingClientRect();
+  const margin = 8;
+  const left = Math.max(margin, Math.min(rect.right - panel.width, window.innerWidth - panel.width - margin));
+  const below = rect.bottom + 4 + panel.height <= window.innerHeight - margin;
+  menuPopup.style.left = `${left}px`;
+  menuPopup.style.top = `${below ? rect.bottom + 4 : Math.max(margin, rect.top - 4 - panel.height)}px`;
+  button.setAttribute("aria-expanded", "true");
+}
+
+function closeMenu() {
+  if (!menuOwner) return;
+  menuOwner.setAttribute("aria-expanded", "false");
+  menuOwner = null;
+  menuPopup.classList.add("hidden");
+}
+
+document.addEventListener("pointerdown", (event) => {
+  if (!menuOwner) return;
+  if (menuPopup.contains(event.target) || menuOwner.contains(event.target)) return;
+  closeMenu();
+});
+document.addEventListener("keydown", (event) => { if (event.key === "Escape") closeMenu(); });
+window.addEventListener("resize", closeMenu);
+window.addEventListener("scroll", (event) => {
+  if (!menuPopup.contains(event.target)) closeMenu();
+}, true);
+
+document.getElementById("app-menu-button").addEventListener("click", (event) => openMenu(event.currentTarget, [
+  { label: "API docs", href: "/docs", newTab: true },
+  { label: "Log out", action: () => document.getElementById("logout-form").submit() },
+]));
+
+// --- Filters, sort and the Intake button ------------------------------------
+// Search, filters and sort are remembered in this browser and restored on
+// the next visit. "Reset filters" clears them.
 
 const folderFilter = document.getElementById("filter-folder");
 const statusFilter = document.getElementById("filter-status");
 const genreFilter = document.getElementById("filter-genre");
 const albumFilter = document.getElementById("filter-album");
-const zipLink = document.getElementById("zip-link");
+const sortFilter = document.getElementById("filter-sort");
+const filtersPanel = document.getElementById("filters");
+const filtersButton = document.getElementById("filters-button");
+const filtersCount = document.getElementById("filters-count");
+const intakeChip = document.getElementById("intake-chip");
+const FILTERS_KEY = "music-filters-v1";
+const NO_ARCHIVE = "(no-archive)";
 
 /** The current search and filters as URL query parameters (empty ones left out). */
-function filterParams() {
+function filterParams({ withSort = true } = {}) {
   const params = new URLSearchParams();
   const query = searchBox.value.trim();
   if (query) params.set("q", query);
@@ -268,8 +392,72 @@ function filterParams() {
   if (statusFilter.value) params.set("status", statusFilter.value);
   if (genreFilter.value) params.set("genre", genreFilter.value);
   if (albumFilter.value) params.set("album", albumFilter.value);
+  if (withSort && sortFilter.value !== "path") params.set("sort", sortFilter.value);
   return params;
 }
+
+function saveFilters() {
+  const state = { q: searchBox.value, folder: folderFilter.value, status: statusFilter.value,
+                  genre: genreFilter.value, album: albumFilter.value, sort: sortFilter.value };
+  try { localStorage.setItem(FILTERS_KEY, JSON.stringify(state)); } catch (_) { /* ignore */ }
+}
+
+function savedFilters() {
+  try { return JSON.parse(localStorage.getItem(FILTERS_KEY) || "{}") || {}; } catch (_) { return {}; }
+}
+
+/** Set a select's value only if that option exists (a folder may be gone). */
+function setSelect(select, value) {
+  select.value = value || "";
+  if (select.value !== (value || "")) select.value = select.options[0] ? select.options[0].value : "";
+}
+
+function refreshFilterUi() {
+  const active = [folderFilter, statusFilter, genreFilter, albumFilter].filter((s) => s.value).length
+    + (sortFilter.value !== "path" ? 1 : 0);
+  filtersCount.textContent = String(active);
+  filtersCount.classList.toggle("hidden", active === 0);
+  intakeChip.setAttribute("aria-pressed", statusFilter.value === "intake" ? "true" : "false");
+}
+
+function onFiltersChanged() {
+  saveFilters();
+  refreshFilterUi();
+  loadTracks();
+}
+
+filtersButton.addEventListener("click", () => {
+  const open = filtersPanel.classList.toggle("hidden") === false;
+  filtersButton.setAttribute("aria-expanded", open ? "true" : "false");
+});
+
+intakeChip.addEventListener("click", () => {
+  statusFilter.value = statusFilter.value === "intake" ? "" : "intake";
+  onFiltersChanged();
+});
+
+document.getElementById("filters-reset").addEventListener("click", () => {
+  searchBox.value = "";
+  for (const select of [folderFilter, statusFilter, genreFilter, albumFilter]) select.value = "";
+  sortFilter.value = "path";
+  onFiltersChanged();
+  logEvent("Filters reset");
+});
+
+for (const select of [folderFilter, statusFilter, genreFilter, albumFilter, sortFilter]) {
+  select.addEventListener("change", onFiltersChanged);
+}
+
+document.getElementById("library-menu-button").addEventListener("click", (event) => {
+  const query = filterParams({ withSort: false }).toString();
+  openMenu(event.currentTarget, [
+    { label: `Download shown (zip, ${currentTracks.length})`,
+      href: "/downloads/zip" + (query ? `?${query}` : ""), download: true },
+    { label: "Database (.db)", href: "/database", download: true },
+    { label: "Database (.csv)", href: "/database.csv", download: true },
+    { label: "Reset filters", action: () => document.getElementById("filters-reset").click() },
+  ]);
+});
 
 function option(value, text) {
   const node = el("option", "", text);
@@ -280,16 +468,18 @@ function option(value, text) {
 // The folder, genre and album lists, kept for the editor too.
 let libraryLists = { folders: [], genres: [], albums: [] };
 
-/** Fill the folder, genre and album lists (at startup and after new downloads). */
-async function loadFilters() {
+/** Fill the folder, genre and album lists (at startup and after changes). */
+async function loadFilters(restore = null) {
   const [folders, genres, albums] = await Promise.all([api("/folders"), api("/genres"), api("/albums")]);
   libraryLists = { folders, genres, albums };
-  // Keep the current choices when the lists are refilled.
-  const chosen = [folderFilter.value, genreFilter.value, albumFilter.value];
+  // Keep the current choices when the lists are refilled (or restore saved ones).
+  const chosen = restore
+    ? [restore.folder, restore.genre, restore.album]
+    : [folderFilter.value, genreFilter.value, albumFilter.value];
 
   // Folders are indented by depth so the list reads like a tree.
-  folderFilter.replaceChildren(option("", "All folders"), ...folders.map((f) =>
-    option(f.path, `${"\u00a0\u00a0\u00a0".repeat(f.depth)}${f.label} (${f.total})`)));
+  folderFilter.replaceChildren(option("", "All folders"), option(NO_ARCHIVE, "All except _ARCHIVE"),
+    ...folders.map((f) => option(f.path, `${"   ".repeat(f.depth)}${f.label} (${f.total})`)));
 
   genreFilter.replaceChildren(option("", "All genres"), option("(none)", "(no genre)"),
     ...genres.map((g) => option(g.name, `${g.name} (${g.tracks})`)));
@@ -297,84 +487,175 @@ async function loadFilters() {
   albumFilter.replaceChildren(option("", "All albums"), option("(none)", "(no album)"),
     ...albums.map((a) => option(a.name, `${a.name} (${a.tracks})`)));
 
-  [folderFilter.value, genreFilter.value, albumFilter.value] = chosen;
+  setSelect(folderFilter, chosen[0]);
+  setSelect(genreFilter, chosen[1]);
+  setSelect(albumFilter, chosen[2]);
+
+  // The Intake button shows how many tracks are waiting in _INTAKE.
+  const intake = folders.find((f) => f.path === "_INTAKE");
+  intakeChip.textContent = `Intake (${intake ? intake.total : 0})`;
+  refreshFilterUi();
 }
 
+// --- Track list -------------------------------------------------------------
+// Desktop: the table. Phones (narrow screens): one two-line card per track.
+// Rows are drawn in batches of BATCH; "Show more" draws the next batch.
+// Clicking (tapping) a row opens the editor. In playlist mode each row starts
+// with a + button that adds the track to the chosen playlist.
+
+const BATCH = 100;
+const narrowScreen = window.matchMedia("(max-width: 720px)");
+const tableView = document.getElementById("table-view");
+const cardView = document.getElementById("card-view");
+const showMoreButton = document.getElementById("show-more");
+let shownCount = BATCH;
+let loadSequence = 0;
+
 async function loadTracks() {
+  const sequence = ++loadSequence;
   const params = filterParams();
   const query = params.toString();
-  currentTracks = await api("/tracks" + (query ? `?${query}` : ""));
-  zipLink.href = "/downloads/zip" + (query ? `?${query}` : "");
-  document.getElementById("count").textContent = `(${currentTracks.length})`;
+  let tracks;
+  try {
+    tracks = await api("/tracks" + (query ? `?${query}` : ""));
+  } catch (error) {
+    logEvent(`Could not load the library: ${error.message}`, "error");
+    return;
+  }
+  if (sequence !== loadSequence) return;  // a newer search already finished
+  currentTracks = tracks;
+  shownCount = BATCH;
+  document.getElementById("count").textContent = `${currentTracks.length} tracks`;
   document.getElementById("empty").classList.toggle("hidden", currentTracks.length > 0);
   renderTable();
 }
 
-for (const select of [folderFilter, statusFilter, genreFilter, albumFilter]) {
-  select.addEventListener("change", loadTracks);
-}
+showMoreButton.addEventListener("click", () => {
+  shownCount += BATCH;
+  renderTable();
+});
+narrowScreen.addEventListener("change", () => renderTable());
 
 function renderTable() {
-  const columns = shownColumns();
-
-  // The last header cell holds the "Columns" button, above the row actions.
-  const actionsHead = el("th", "actions-head");
-  columnsButton = makeColumnsButton();
-  actionsHead.append(columnsButton);
+  const visible = currentTracks.slice(0, shownCount);
+  const left = currentTracks.length - visible.length;
+  showMoreButton.textContent = `Show more (${left} more)`;
+  showMoreButton.classList.toggle("hidden", left <= 0);
 
   // Row buttons are built fresh below, so forget the ones just replaced.
   rowPlayButtons.clear();
-  rowAddButtons.length = 0;
 
-  tracksHead.replaceChildren(...columns.map((c) => el("th", "", c.label)), actionsHead);
-  tracksBody.replaceChildren(...currentTracks.map((track) => renderTrackRow(track, columns)));
+  if (narrowScreen.matches) {
+    tableView.classList.add("hidden");
+    cardView.classList.remove("hidden");
+    if (columnsMenuOpen) closeColumnsMenu();
+    cardView.replaceChildren(...visible.map(renderTrackCard));
+  } else {
+    cardView.classList.add("hidden");
+    tableView.classList.remove("hidden");
+    const columns = shownColumns();
+    // The last header cell holds the "Columns" button, above the row actions.
+    const actionsHead = el("th", "actions-head");
+    columnsButton = makeColumnsButton();
+    actionsHead.append(columnsButton);
+    const heads = columns.map((c) => el("th", "", c.label));
+    if (playlistMode) heads.unshift(el("th", "add-cell", ""));
+    tracksHead.replaceChildren(...heads, actionsHead);
+    tracksBody.replaceChildren(...visible.map((track) => renderTrackRow(track, columns)));
+    // The button was just replaced, so an open panel is re-anchored to the new one.
+    if (columnsMenuOpen) positionColumnsPanel();
+  }
   refreshPlayerUi();  // label the new Play/Stop buttons
-  refreshAddButtons();
+}
 
-  // The button was just replaced, so an open panel is re-anchored to the new one.
-  if (columnsMenuOpen) positionColumnsPanel();
+/** Clicks on buttons and links inside a row must not also open the editor. */
+function openEditorFromRow(event, track) {
+  if (event.target.closest("button, a, input, select, label")) return;
+  if (track.status === "deleted") {
+    logEvent(`${track.song_id}: deleted tracks cannot be edited`, "error");
+    return;
+  }
+  openEditor(track.song_id);
+}
+
+/** The +, Play and ⋮ buttons shared by table rows and phone cards. */
+function rowButtons(track) {
+  const play = el("button", "button secondary small");
+  play.type = "button";
+  play.disabled = track.status === "deleted";
+  play.addEventListener("click", () => {
+    if (isPlaying(track.song_id)) stopPlayback(); else startTrack(track, currentTracks);
+  });
+  rowPlayButtons.set(track.song_id, play);
+
+  const more = el("button", "button secondary small menu-button", "⋮");
+  more.type = "button";
+  more.setAttribute("aria-label", "Track options");
+  more.addEventListener("click", () => {
+    const items = [];
+    if (track.status !== "deleted") {
+      items.push({ label: "Edit", action: () => openEditor(track.song_id) });
+      items.push({ label: "Download", href: `/tracks/${track.song_id}/download`, download: true });
+    }
+    items.push({ label: `Copy song ID (${track.song_id})`, action: () => {
+      navigator.clipboard.writeText(track.song_id).then(
+        () => logEvent(`Copied song ID ${track.song_id}`),
+        () => logEvent(`Could not copy ${track.song_id}`, "error"));
+    } });
+    openMenu(more, items);
+  });
+  return { play, more };
+}
+
+function makeAddButton(track) {
+  const add = el("button", "button small add-button");
+  add.type = "button";
+  const inList = modeTrackIds.has(track.song_id);
+  add.textContent = inList ? "✓" : "+";
+  add.classList.toggle("in-playlist", inList);
+  add.title = inList ? "Already in this playlist (press to add again)" : "Add to the playlist";
+  if (track.status !== "active") {
+    add.disabled = true;
+    add.title = "Only active tracks can be added to playlists";
+  }
+  add.addEventListener("click", () => addToModePlaylist(track, add));
+  return add;
 }
 
 function renderTrackRow(track, columns) {
   const row = el("tr");
+  row.addEventListener("click", (event) => openEditorFromRow(event, track));
+  if (playlistMode) {
+    const cell = el("td", "add-cell");
+    cell.append(makeAddButton(track));
+    row.append(cell);
+  }
   for (const column of columns) {
     const raw = track[column.key];
     const text = raw == null ? "" : column.format ? column.format(raw) : String(raw);
     row.append(el("td", column.css || "", text));
   }
-
   const actions = el("td", "actions");
-
-  // Plays this track in the bar at the bottom of the screen. While this track
-  // is the one playing, the button reads "Stop" instead.
-  const play = el("button", "button secondary small");
-  play.type = "button";
-  play.addEventListener("click", () => {
-    if (isPlaying(track.song_id)) stopPlayback(); else startTrack(track);
-  });
-  rowPlayButtons.set(track.song_id, play);
-
-  const download = el("a", "button secondary small", "Download");
-  download.href = `/tracks/${track.song_id}/download`;
-
-  const edit = el("button", "button secondary small", "Edit");
-  edit.type = "button";
-  if (track.status === "deleted") {
-    edit.disabled = true;
-    edit.title = "Deleted tracks cannot be edited";
-  } else {
-    edit.addEventListener("click", () => openEditor(track.song_id));
-  }
-
-  const addToPlaylist = el("button", "button secondary small", "+ Playlist");
-  addToPlaylist.type = "button";
-  addToPlaylist.dataset.status = track.status;
-  addToPlaylist.addEventListener("click", () => addTrackToPlaylist(track, addToPlaylist));
-  rowAddButtons.push(addToPlaylist);
-
-  actions.append(edit, play, addToPlaylist, download);
+  const { play, more } = rowButtons(track);
+  actions.append(play, more);
   row.append(actions);
   return row;
+}
+
+function renderTrackCard(track) {
+  const card = el("div", "track-card");
+  card.addEventListener("click", (event) => openEditorFromRow(event, track));
+  if (playlistMode) card.append(makeAddButton(track));
+  const text = el("div", "text");
+  const line1 = el("div", "line1", track.title || track.filename);
+  if (track.status !== "active") line1.append(el("span", "status-tag", `  ${track.status}`));
+  const details = [track.artist, track.folder, formatDuration(track.duration_s)].filter(Boolean);
+  text.append(line1, el("div", "line2", details.join(" · ")));
+  const buttons = el("div", "buttons");
+  const { play, more } = rowButtons(track);
+  buttons.append(play, more);
+  card.append(text, buttons);
+  return card;
 }
 
 // --- Player -----------------------------------------------------------------
@@ -434,8 +715,21 @@ function refreshPlayerUi() {
   }
 }
 
-/** Load a track into the player and start it. */
-function startTrack(track) {
+// What the player plays next: the list the track was started from (the
+// library as filtered at that moment, or a playlist), and where in it we are.
+let playQueue = [];
+let queueIndex = -1;
+const playerPrev = document.getElementById("player-prev");
+const playerNext = document.getElementById("player-next");
+
+/** Load a track into the player and start it. `queue`: the list it belongs to. */
+function startTrack(track, queue = null) {
+  if (queue) {
+    playQueue = queue.filter((t) => t.status === undefined || t.status !== "deleted");
+    queueIndex = playQueue.findIndex((t) => t.song_id === track.song_id);
+  }
+  playerPrev.disabled = queueIndex <= 0;
+  playerNext.disabled = queueIndex < 0 || queueIndex >= playQueue.length - 1;
   playingTrackId = track.song_id;
   fallbackDuration = track.duration_s || 0;
 
@@ -516,7 +810,23 @@ audio.addEventListener("timeupdate", () => {
 // buttons follow the element's own events rather than the clicks on them.
 audio.addEventListener("play", refreshPlayerUi);
 audio.addEventListener("pause", refreshPlayerUi);
-audio.addEventListener("ended", stopPlayback);
+audio.addEventListener("ended", () => {
+  // Go on to the next track in the list; stop at the end.
+  if (queueIndex >= 0 && queueIndex < playQueue.length - 1) playFromQueue(queueIndex + 1);
+  else stopPlayback();
+});
+
+function playFromQueue(index) {
+  if (index < 0 || index >= playQueue.length) return;
+  queueIndex = index;
+  startTrack(playQueue[index]);
+}
+playerPrev.addEventListener("click", () => {
+  // Like most players: past the first few seconds, ⏮ restarts the track.
+  if (audio.currentTime > 3 || queueIndex <= 0) { audio.currentTime = 0; return; }
+  playFromQueue(queueIndex - 1);
+});
+playerNext.addEventListener("click", () => playFromQueue(queueIndex + 1));
 audio.addEventListener("error", () => {
   // Ignore the error that comes from deliberately unloading the file.
   if (audio.getAttribute("src")) showPlayerMessage();
@@ -537,7 +847,7 @@ let searchTimer = null;
 searchBox.addEventListener("input", () => {
   // Wait for a short pause in typing instead of querying on every keystroke.
   clearTimeout(searchTimer);
-  searchTimer = setTimeout(loadTracks, 250);
+  searchTimer = setTimeout(onFiltersChanged, 250);
 });
 
 // --- Add form ---------------------------------------------------------------
@@ -556,45 +866,105 @@ addForm.addEventListener("submit", async (event) => {
     const urls = urlInput.value.split(/\s+/).filter(Boolean);
     await api("/ingest", { method: "POST", body: JSON.stringify({ urls }) });
     urlInput.value = "";
+    logEvent(`Queued ${urls.length} download${urls.length === 1 ? "" : "s"}:\n${urls.join("\n")}`);
     await refreshJobs();
   } catch (error) {
     addError.textContent = error.message;
     addError.classList.remove("hidden");
+    logEvent(`Could not add: ${error.message}`, "error");
   } finally {
     addButton.disabled = false;
   }
 });
 
 // --- Jobs list and polling --------------------------------------------------
+// Queued and running downloads are always shown. Finished ones are folded
+// under "N finished" and can be cleared from view (⋮ → Clear finished); the
+// server keeps its own list until it restarts. Every job that finishes is
+// written to the activity log.
 
 const jobsBox = document.getElementById("jobs");
 const jobsCard = document.getElementById("jobs-card");
+const jobsFinishedBox = document.getElementById("jobs-finished");
+const jobsFinishedToggle = document.getElementById("jobs-finished-toggle");
+const CLEARED_JOBS_KEY = "music-cleared-jobs-v1";
+const FINISHED = ["done", "failed", "cancelled"];
 
-// Ids of jobs we have already seen finish, so the library reloads only once each.
+// Ids of jobs we have already seen finish, so each is handled only once.
 const finishedJobIds = new Set();
 let firstJobsLoad = true;
+let showFinished = false;
+let lastJobs = [];
+let clearedJobIds = new Set();
+try { clearedJobIds = new Set(JSON.parse(localStorage.getItem(CLEARED_JOBS_KEY) || "[]")); } catch (_) { /* ignore */ }
+
+function jobSummary(job) {
+  if (job.status === "failed") return `Download failed: ${job.url}\n${job.error || ""}`;
+  const parts = [`${job.track_ids.length} added`];
+  if (job.skipped.length) parts.push(`${job.skipped.length} skipped`);
+  if (job.problems.length) parts.push(`${job.problems.length} failed`);
+  const head = job.status === "cancelled" ? "Download cancelled" : "Download finished";
+  const ids = job.track_ids.length ? ` (${job.track_ids.join(", ")})` : "";
+  const notes = [...job.skipped, ...job.problems];
+  return `${head}: ${job.url}\n${parts.join(", ")}${ids}${notes.length ? "\n" + notes.join("\n") : ""}`;
+}
 
 async function refreshJobs() {
   const jobs = await api("/jobs");
-  jobsCard.classList.toggle("hidden", jobs.length === 0);
-  jobsBox.replaceChildren(...jobs.slice(0, 10).map(renderJob));
+  lastJobs = jobs;
 
-  // Reload the library when a job newly finishes successfully.
+  // Reload the library when a job newly finishes, and log it.
   let libraryChanged = false;
   for (const job of jobs) {
-    if ((job.status === "done" || job.status === "cancelled") && !finishedJobIds.has(job.id)) {
+    if (FINISHED.includes(job.status) && !finishedJobIds.has(job.id)) {
       finishedJobIds.add(job.id);
-      if (!firstJobsLoad) libraryChanged = true;
+      if (!firstJobsLoad) {
+        libraryChanged = libraryChanged || job.track_ids.length > 0;
+        logEvent(jobSummary(job), job.status === "failed" || job.problems.length ? "error" : "info");
+      }
     }
   }
   firstJobsLoad = false;
+  renderJobs();
   if (libraryChanged) {
     await loadTracks();
     loadFilters().catch((error) => console.error(error));  // new counts
   }
-
   return jobs;
 }
+
+function renderJobs() {
+  const visible = lastJobs.filter((j) => !clearedJobIds.has(j.id));
+  const active = visible.filter((j) => !FINISHED.includes(j.status));
+  const finished = visible.filter((j) => FINISHED.includes(j.status));
+  jobsCard.classList.toggle("hidden", visible.length === 0);
+  jobsBox.replaceChildren(...active.map(renderJob));
+  jobsFinishedToggle.classList.toggle("hidden", finished.length === 0);
+  jobsFinishedToggle.textContent = `${showFinished ? "▾" : "▸"} ${finished.length} finished`;
+  jobsFinishedBox.classList.toggle("hidden", !showFinished || finished.length === 0);
+  jobsFinishedBox.replaceChildren(...(showFinished ? finished.slice(0, 20).map(renderJob) : []));
+}
+
+jobsFinishedToggle.addEventListener("click", () => {
+  showFinished = !showFinished;
+  renderJobs();
+});
+
+document.getElementById("jobs-menu-button").addEventListener("click", (event) => openMenu(event.currentTarget, [
+  { label: "Clear finished", action: () => {
+    for (const job of lastJobs) if (FINISHED.includes(job.status)) clearedJobIds.add(job.id);
+    try { localStorage.setItem(CLEARED_JOBS_KEY, JSON.stringify([...clearedJobIds].slice(-500))); } catch (_) { /* ignore */ }
+    renderJobs();
+  } },
+  { label: showFinished ? "Hide finished" : "Show finished", action: () => jobsFinishedToggle.click() },
+  { label: "Cancel all running and queued", danger: true, action: async () => {
+    for (const job of lastJobs.filter((j) => !FINISHED.includes(j.status))) {
+      try { await api(`/jobs/${job.id}/cancel`, { method: "POST" }); }
+      catch (error) { logEvent(`Could not cancel ${job.url}: ${error.message}`, "error"); }
+    }
+    refreshJobs().catch(() => {});
+  } },
+]));
 
 function renderJob(job) {
   const box = el("div", "job");
@@ -622,7 +992,12 @@ function renderJob(job) {
     cancel.disabled = job.stage === "Cancelling";
     cancel.addEventListener("click", async () => {
       cancel.disabled = true;
-      try { await api(`/jobs/${job.id}/cancel`, { method: "POST" }); } catch (error) { console.error(error); }
+      try {
+        await api(`/jobs/${job.id}/cancel`, { method: "POST" });
+        logEvent(`Cancel requested: ${job.url}`);
+      } catch (error) {
+        logEvent(`Could not cancel ${job.url}: ${error.message}`, "error");
+      }
       refreshJobs().catch(() => {});
     });
     const holder = el("div", "job-actions");
@@ -654,7 +1029,6 @@ async function pollLoop() {
   } catch (_) { /* transient error: try again later */ }
   setTimeout(pollLoop, delay);
 }
-
 
 // --- Track editor -----------------------------------------------------------
 // One dialog for every track. The fields are filled from GET /tracks/{id};
@@ -774,10 +1148,11 @@ async function openEditor(songId) {
   try {
     track = await api(`/tracks/${songId}`);
   } catch (error) {
-    alertInPage(error.message);
+    logEvent(`Could not open ${songId}: ${error.message}`, "error");
     return;
   }
   editing = track;
+  discardArmed = false;
   ed("id").textContent = `${track.song_id} (${track.status})`;
   for (const name of ED_TEXT) ed(name).value = track[name] == null ? "" : String(track[name]);
   fillSelect(ed("album"), libraryLists.albums.map((a) => a.name), track.album);
@@ -793,15 +1168,49 @@ async function openEditor(songId) {
   ed("error").classList.add("hidden");
   setCover("keep");
   refreshFolderState();
-  editor.showModal();
+  refreshEditorNav();
+  formSnapshot = editorState();
+  if (!editor.open) editor.showModal();
   ed("title").focus();
 }
 
-function alertInPage(message) {
-  // The library card has no general error slot; reuse the add-form's.
-  addError.textContent = message;
-  addError.classList.remove("hidden");
+// ‹ Previous / Next › step through the library list as it is shown now.
+// Unsaved changes are not saved: the first press warns, the second goes on.
+let formSnapshot = "";
+let discardArmed = false;
+
+function editorState() {
+  return JSON.stringify([...ED_TEXT.map((n) => ed(n).value), ed("album").value, ed("genre").value,
+                         ed("folder").value, coverAction]);
 }
+
+function editorIndex() {
+  return editing ? currentTracks.findIndex((t) => t.song_id === editing.song_id) : -1;
+}
+
+function refreshEditorNav() {
+  const index = editorIndex();
+  ed("prev").disabled = index <= 0;
+  ed("next").disabled = index < 0 || index >= currentTracks.length - 1;
+}
+
+function stepEditor(delta) {
+  const index = editorIndex();
+  let target = index + delta;
+  // Skip deleted tracks: they cannot be edited.
+  while (target >= 0 && target < currentTracks.length && currentTracks[target].status === "deleted") target += delta;
+  if (index < 0 || target < 0 || target >= currentTracks.length) return;
+  if (editorState() !== formSnapshot && !discardArmed) {
+    discardArmed = true;
+    showEditorError("You have unsaved changes. Press again to leave this track without saving.");
+    return;
+  }
+  ed("error").classList.add("hidden");
+  setCover("keep");
+  openEditor(currentTracks[target].song_id);
+}
+ed("prev").addEventListener("click", () => stepEditor(-1));
+ed("next").addEventListener("click", () => stepEditor(1));
 
 function closeEditor() {
   editor.close();
@@ -835,6 +1244,7 @@ ed("cover-link-go").addEventListener("click", async () => {
   } catch (error) {
     setCover(coverAction, coverBlob);  // restore the label
     coverError(error.message);
+    logEvent(`Cover link failed: ${error.message}`, "error");
   } finally {
     button.disabled = false;
   }
@@ -871,10 +1281,15 @@ edForm.addEventListener("submit", async (event) => {
 
   ed("submit").disabled = true;
   try {
-    await api(`/tracks/${editing.song_id}`, { method: "POST", body: form });
+    const before = editing;
+    const saved = await api(`/tracks/${editing.song_id}`, { method: "POST", body: form });
+    const moved = saved.path !== before.path ? `\n${before.path}\n→ ${saved.path}` : "";
+    const status = saved.status !== before.status ? ` (${before.status} → ${saved.status})` : "";
+    logEvent(`Saved ${saved.song_id} ${trackLabel(saved)}${status}${moved}`);
     await afterSave();
   } catch (error) {
     showEditorError(error.message);
+    logEvent(`Could not save ${editing.song_id}: ${error.message}`, "error");
   } finally {
     ed("submit").disabled = false;
   }
@@ -886,6 +1301,7 @@ ed("confirm-yes").addEventListener("click", async () => {
   try {
     if (playingTrackId === editing.song_id) closePlayer();
     await api(`/tracks/${editing.song_id}`, { method: "DELETE" });
+    logEvent(`Deleted ${editing.song_id} ${trackLabel(editing)} (file removed, row kept)`);
     await afterSave();
   } catch (error) {
     ed("confirm").classList.add("hidden");
@@ -919,53 +1335,133 @@ function showTab(name) {
 tabs.library[0].addEventListener("click", () => showTab("library"));
 tabs.playlists[0].addEventListener("click", () => showTab("playlists"));
 
-// --- "+ Playlist" on library rows ------------------------------------------
-// The list above the table chooses which playlist the row buttons add to.
-// Only active tracks can be added (intake and archived tracks cannot).
+// --- Playlist mode ----------------------------------------------------------
+// Turned on with the "Playlist mode" button. A banner shows which playlist
+// tracks are added to; every row gets a + at the far left. Tracks already in
+// that playlist show ✓ (pressing it adds the track again; repeats are
+// allowed). "Undo last" removes the most recent addition.
+// Only active tracks can be added.
 
-const addTarget = document.getElementById("add-target");
-const rowAddButtons = [];
+const modeChip = document.getElementById("mode-chip");
+const modeBanner = document.getElementById("mode-banner");
+const modeTarget = document.getElementById("mode-target");
+const modeUndo = document.getElementById("mode-undo");
+const MODE_KEY = "music-playlist-mode-v1";
+let playlistMode = false;
+let modeTrackIds = new Set();   // song IDs already in the target playlist
+let lastAdd = null;             // { playlistId, position, label } for Undo
 let playlistsCache = [];
 
-function refreshAddTargets() {
-  const chosen = addTarget.value;
-  addTarget.replaceChildren(option("", "+ Playlist adds to…"),
-    ...playlistsCache.filter((p) => p.status === "active").map((p) => option(String(p.id), p.name)));
-  addTarget.value = playlistsCache.some((p) => String(p.id) === chosen && p.status === "active") ? chosen : "";
-  refreshAddButtons();
+function activePlaylists() {
+  return playlistsCache.filter((p) => p.status === "active");
 }
 
-function refreshAddButtons() {
-  for (const button of rowAddButtons) {
-    const active = button.dataset.status === "active";
-    button.disabled = !addTarget.value || !active;
-    button.title = !active ? "Only active tracks can be added to playlists"
-      : !addTarget.value ? "Choose a playlist above the table first" : "";
+function refreshModeTargets() {
+  const chosen = modeTarget.value || (savedMode().target || "");
+  const list = activePlaylists();
+  modeTarget.replaceChildren(...(list.length
+    ? list.map((p) => option(String(p.id), `${p.name} (${p.tracks})`))
+    : [option("", "No playlists yet: create one in the Playlists tab")]));
+  if (list.some((p) => String(p.id) === String(chosen))) modeTarget.value = String(chosen);
+}
+
+function savedMode() {
+  try { return JSON.parse(localStorage.getItem(MODE_KEY) || "{}") || {}; } catch (_) { return {}; }
+}
+
+function saveMode() {
+  try { localStorage.setItem(MODE_KEY, JSON.stringify({ on: playlistMode, target: modeTarget.value })); }
+  catch (_) { /* ignore */ }
+}
+
+async function loadModeTarget() {
+  modeTrackIds = new Set();
+  if (!modeTarget.value) return;
+  try {
+    const playlist = await api(`/playlists/${modeTarget.value}`);
+    modeTrackIds = new Set(playlist.entries.map((e) => e.song_id));
+  } catch (error) {
+    logEvent(`Could not load the playlist: ${error.message}`, "error");
   }
 }
-addTarget.addEventListener("change", refreshAddButtons);
 
-async function addTrackToPlaylist(track, button) {
-  const id = addTarget.value;
-  if (!id) return;
+async function setPlaylistMode(on) {
+  playlistMode = on;
+  modeChip.setAttribute("aria-pressed", on ? "true" : "false");
+  modeBanner.classList.toggle("hidden", !on);
+  if (on) {
+    await loadPlaylists();
+    await loadModeTarget();
+  }
+  saveMode();
+  renderTable();
+}
+
+modeChip.addEventListener("click", () => setPlaylistMode(!playlistMode));
+document.getElementById("mode-exit").addEventListener("click", () => setPlaylistMode(false));
+modeTarget.addEventListener("change", async () => {
+  lastAdd = null;
+  modeUndo.disabled = true;
+  saveMode();
+  await loadModeTarget();
+  renderTable();
+});
+
+async function addToModePlaylist(track, button) {
+  const id = modeTarget.value;
+  if (!id) {
+    logEvent("Choose a playlist in the banner first", "error");
+    return;
+  }
+  const name = modeTarget.selectedOptions[0] ? modeTarget.selectedOptions[0].textContent.replace(/ \(\d+\)$/, "") : id;
   button.disabled = true;
   try {
     const playlist = await api(`/playlists/${id}/tracks`, {
       method: "POST", body: JSON.stringify({ song_ids: [track.song_id] }) });
-    button.textContent = "Added";
-    setTimeout(() => { button.textContent = "+ Playlist"; refreshAddButtons(); }, 1200);
+    modeTrackIds.add(track.song_id);
+    lastAdd = { playlistId: Number(id), position: playlist.entries.length,
+                label: `${trackLabel(track)} from ${name}` };
+    modeUndo.disabled = false;
+    button.textContent = "✓";
+    button.classList.add("in-playlist");
+    logEvent(`Added ${trackLabel(track)} to ${name}`);
     updateCachedPlaylist(playlist);
   } catch (error) {
-    alertInPage(error.message);
-    refreshAddButtons();
+    logEvent(`Could not add ${trackLabel(track)}: ${error.message}`, "error");
+  } finally {
+    button.disabled = false;
   }
 }
 
+modeUndo.addEventListener("click", async () => {
+  if (!lastAdd) return;
+  const undo = lastAdd;
+  modeUndo.disabled = true;
+  try {
+    const playlist = await api(`/playlists/${undo.playlistId}`);
+    const ids = playlist.entries.map((e) => e.song_id);
+    ids.splice(undo.position - 1, 1);  // positions count from 1
+    const updated = await api(`/playlists/${undo.playlistId}/tracks`, {
+      method: "PUT", body: JSON.stringify({ song_ids: ids }) });
+    lastAdd = null;
+    logEvent(`Undid: removed ${undo.label}`);
+    updateCachedPlaylist(updated);
+    if (String(undo.playlistId) === modeTarget.value) {
+      modeTrackIds = new Set(updated.entries.map((e) => e.song_id));
+      renderTable();
+    }
+  } catch (error) {
+    modeUndo.disabled = false;
+    logEvent(`Undo failed: ${error.message}`, "error");
+  }
+});
+
 function updateCachedPlaylist(playlist) {
   const index = playlistsCache.findIndex((p) => p.id === playlist.id);
-  if (index >= 0) playlistsCache[index] = { ...playlistsCache[index], ...playlist };
+  if (index >= 0) playlistsCache[index] = { ...playlistsCache[index], ...playlist, tracks: playlist.entries.length };
   if (openPlaylistId === playlist.id) renderPlaylist(playlist);
   renderPlaylistList();
+  refreshModeTargets();
 }
 
 // --- Playlists tab ----------------------------------------------------------
@@ -988,7 +1484,7 @@ function showError(node, message) {
 async function loadPlaylists() {
   playlistsCache = await api("/playlists");
   renderPlaylistList();
-  refreshAddTargets();
+  refreshModeTargets();
 }
 
 function renderPlaylistList() {
@@ -1015,10 +1511,12 @@ pl("new").addEventListener("submit", async (event) => {
   try {
     const playlist = await api("/playlists", { method: "POST", body: JSON.stringify({ name }) });
     pl("new-name").value = "";
+    logEvent(`Created playlist ${playlist.name}`);
     await loadPlaylists();
     openPlaylist(playlist.id);
   } catch (error) {
     showError(plError, error.message);
+    logEvent(`Could not create playlist: ${error.message}`, "error");
   }
 });
 
@@ -1103,8 +1601,10 @@ async function saveOrder(entries) {
       method: "PUT", body: JSON.stringify({ song_ids: entries.map((e) => e.song_id) }) });
     updateCachedPlaylist(playlist);
     renderPlaylist(playlist);
+    logEvent(`Playlist ${playlist.name}: order saved (${playlist.entries.length} tracks)`);
   } catch (error) {
     showError(plDetailError, error.message);
+    logEvent(`Playlist change failed: ${error.message}`, "error");
   }
 }
 
@@ -1113,12 +1613,22 @@ async function changePlaylist(change) {
   try {
     const playlist = await api(`/playlists/${openPlaylistId}`, { method: "POST", body: JSON.stringify(change) });
     renderPlaylist(playlist);
+    const what = Object.entries(change).map(([k, v]) => `${k} = ${v}`).join(", ");
+    logEvent(`Playlist ${playlist.name}: ${what}`);
     await loadPlaylists();
   } catch (error) {
     showError(plDetailError, error.message);
+    logEvent(`Playlist change failed: ${error.message}`, "error");
     openPlaylist(openPlaylistId);  // show the saved state again
   }
 }
+
+pl("play").addEventListener("click", () => {
+  // Plays the tracks that are in the file (active ones), in playlist order.
+  const queue = openEntries.filter((e) => e.in_file);
+  if (queue.length) startTrack(queue[0], queue);
+  else logEvent("This playlist has no playable tracks", "error");
+});
 
 pl("rename").addEventListener("click", () => changePlaylist({ name: pl("name").value }));
 pl("name").addEventListener("keydown", (event) => {
@@ -1145,9 +1655,11 @@ async function loadFolderPlaylists() {
       try {
         await api("/folder-playlists", { method: "POST",
           body: JSON.stringify({ folder: f.folder, playlist: box.checked }) });
+        logEvent(`Folder playlist ${f.folder}: ${box.checked ? "on" : "off"}`);
       } catch (error) {
         box.checked = !box.checked;
         showError(plError, error.message);
+        logEvent(`Folder playlist change failed: ${error.message}`, "error");
       } finally {
         box.disabled = false;
       }
@@ -1163,7 +1675,15 @@ async function loadFolderPlaylists() {
 
 // --- Start ------------------------------------------------------------------
 buildColumnsPanel();
-loadFilters().catch((error) => console.error(error));
-loadTracks();
-loadPlaylists().catch((error) => console.error(error));  // fills "+ Playlist adds to"
+(async () => {
+  // Restore the remembered search, filters and sort before the first load.
+  const saved = savedFilters();
+  searchBox.value = saved.q || "";
+  setSelect(statusFilter, saved.status);
+  setSelect(sortFilter, saved.sort || "path");
+  try { await loadFilters(saved); } catch (error) { logEvent(`Could not load filters: ${error.message}`, "error"); }
+  await loadTracks();
+  await loadPlaylists().catch((error) => console.error(error));
+  if (savedMode().on) await setPlaylistMode(true);
+})();
 pollLoop();

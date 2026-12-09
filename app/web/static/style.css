@@ -118,19 +118,6 @@ textarea { font-family: inherit; resize: vertical; }
 .table-tools { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
 .table-tools input[type="search"] { flex: 1; min-width: 180px; }
 
-/* Filter row under the search box: folder, status, genre, album. */
-.filters { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
-.filters select {
-  flex: 1; min-width: 160px; max-width: 100%;
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--bg);
-  color: var(--text);
-  font: inherit;
-}
-.filters select:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
-
 .table-wrap { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; }
 th, td { text-align: left; padding: 8px 10px; border-top: 1px solid var(--border); white-space: nowrap; }
@@ -297,7 +284,8 @@ body.player-open { padding-bottom: 76px; }
 .cover-box img.hidden, .cover-empty.hidden { display: none; }
 .small-text { font-size: 13px; }
 .file-button { text-align: center; }
-.visually-hidden { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.file-button { position: relative; overflow: hidden; }
+.visually-hidden { position: absolute; left: 0; top: 0; width: 1px; height: 1px; opacity: 0; pointer-events: none; overflow: hidden; }
 .editor-fields { display: flex; flex-direction: column; gap: 8px; }
 .editor-fields label { display: flex; flex-direction: column; gap: 3px; font-size: 13px; }
 .editor-fields .field-name .muted { font-size: 12px; }
@@ -323,10 +311,6 @@ body.player-open { padding-bottom: 76px; }
 .tabs { display: flex; gap: 4px; margin-right: auto; margin-left: 24px; }
 .tab { background: transparent; color: var(--text); border-color: transparent; padding: 6px 14px; }
 .tab.active { border-color: var(--border); background: var(--surface); font-weight: 600; }
-.table-tools select {
-  padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius);
-  background: var(--bg); color: var(--text); font: inherit; max-width: 260px;
-}
 .playlists-layout { display: grid; grid-template-columns: 280px 1fr; gap: 20px; }
 @media (max-width: 800px) { .playlists-layout { grid-template-columns: 1fr; } }
 .pl-list { display: flex; flex-direction: column; gap: 8px; }
@@ -346,7 +330,117 @@ body.player-open { padding-bottom: 76px; }
 #pl-entries tr.drop-target td { border-top: 2px solid var(--accent); }
 #pl-entries td.handle { cursor: grab; color: var(--muted); }
 
+/* ---- Toolbar, filters, chips, menus ------------------------------------ */
+.card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.card-head h2 { margin: 0; }
+.toolbar {
+  position: sticky; top: 0; z-index: 20;
+  background: var(--surface);
+  margin: -16px -16px 8px; padding: 12px 16px 8px;
+  border-bottom: 1px solid var(--border);
+  border-radius: var(--radius) var(--radius) 0 0;
+}
+.toolbar-row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
+.toolbar-row input[type="search"] { flex: 1; min-width: 160px; }
+.chips { margin-bottom: 4px; }
+.chip {
+  padding: 4px 12px; border-radius: 999px; font-size: 13px;
+  background: transparent; color: var(--text); border-color: var(--border);
+}
+.chip[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+.badge {
+  display: inline-block; min-width: 18px; padding: 0 5px; border-radius: 9px;
+  background: var(--accent); color: var(--accent-text); font-size: 11px; line-height: 18px; text-align: center;
+}
+.badge.hidden { display: none; }
+.menu-button { padding-left: 12px; padding-right: 12px; font-weight: 700; }
+.filters {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px; margin: 4px 0 8px; align-items: end;
+}
+.filters.hidden { display: none; }
+.filters label { display: flex; flex-direction: column; gap: 3px; font-size: 13px; color: var(--muted); }
+.filters select {
+  padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--bg); color: var(--text); font: inherit; width: 100%;
+}
+.link-button {
+  background: transparent; border: none; color: var(--accent); padding: 6px 0;
+  text-decoration: underline; text-align: left;
+}
+.mode-banner {
+  display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+  padding: 8px 10px; margin-top: 4px;
+  border: 1px solid var(--accent); border-radius: var(--radius); font-size: 14px;
+}
+.mode-banner.hidden { display: none; }
+.mode-banner select {
+  flex: 1; min-width: 140px; padding: 6px 8px; border: 1px solid var(--border);
+  border-radius: var(--radius); background: var(--bg); color: var(--text); font: inherit;
+}
+.menu-popup { min-width: 190px; padding: 4px; }
+.menu-popup button, .menu-popup a {
+  display: block; width: 100%; text-align: left; padding: 8px 12px;
+  background: transparent; color: var(--text); border: none; border-radius: var(--radius);
+  font-size: 14px; text-decoration: none; cursor: pointer;
+}
+.menu-popup button:hover, .menu-popup a:hover { background: var(--border); }
+.menu-popup .danger { color: var(--danger); }
+
+/* ---- Rows: click to edit, + in playlist mode, cards on phones ---------- */
+#tracks tr { cursor: pointer; }
+#tracks tr:hover td { background: var(--bg); }
+td.add-cell { width: 1%; }
+.add-button { min-width: 36px; font-weight: 700; }
+.add-button.in-playlist { background: transparent; color: var(--accent); border-color: var(--accent); }
+.show-more { display: block; margin: 12px auto 0; }
+.show-more.hidden { display: none; }
+.card-list.hidden { display: none; }
+.card-list { display: flex; flex-direction: column; }
+.track-card {
+  display: flex; gap: 10px; align-items: center;
+  padding: 10px 0; border-top: 1px solid var(--border); cursor: pointer;
+}
+.track-card:first-child { border-top: none; }
+.track-card .text { flex: 1; min-width: 0; }
+.track-card .line1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.track-card .line2 { font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.track-card .status-tag { font-size: 12px; color: var(--muted); }
+.track-card .buttons { display: flex; gap: 6px; flex: none; }
+.table-wrap.hidden { display: none; }
+
+/* ---- Editor extras, player skip buttons, log ---------------------------- */
+.editor-actions .spacer { flex: 1; }
+@media (max-width: 720px) {
+  .editor {
+    width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh;
+    margin: 0; border-radius: 0; border: none; padding: 14px;
+  }
+  .editor-actions { flex-wrap: wrap; }
+  .editor-actions button { flex: 1 1 40%; }
+  .editor-actions .spacer { display: none; }
+  .cover-box { max-width: 260px; margin: 0 auto; }
+  .container { padding: 12px 8px 64px; }
+  header.top { flex-wrap: wrap; gap: 8px; }
+  .tabs { margin-left: 0; order: 3; width: 100%; }
+  section.card { padding: 12px; }
+  .toolbar { margin: -12px -12px 8px; padding: 10px 12px 6px; }
+}
+.player-skip { flex: none; padding: 6px 10px; }
+.log-dialog { width: min(760px, 96vw); }
+.log-list { list-style: none; margin: 0; padding: 0; max-height: 70vh; overflow-y: auto; font-size: 14px; }
+.log-list li { padding: 6px 0; border-top: 1px solid var(--border); display: flex; gap: 10px; }
+.log-list li:first-child { border-top: none; }
+.log-list time { color: var(--muted); flex: none; font-variant-numeric: tabular-nums; }
+.log-list .error { color: var(--danger); }
+.log-list span { white-space: pre-line; word-break: break-word; }
+
 /* ---- Login page --------------------------------------------------------- */
 .login-box { max-width: 340px; margin: 18vh auto 0; }
 .login-box h1 { font-size: 20px; margin: 0 0 16px; }
 .login-box button { width: 100%; margin-top: 12px; }
+
+/* Grid and flex children may shrink below their content (long folder names,
+   long select options), so nothing in the editor runs past the screen edge. */
+.editor-body > *, .editor-fields label, .field-row > * { min-width: 0; }
+.editor-fields select, .editor-fields input, .editor-fields textarea { max-width: 100%; min-width: 0; }

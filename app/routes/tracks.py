@@ -45,16 +45,18 @@ STATUS_DESCRIPTION = "intake, active, archived, deleted, or all. Default: everyt
 @router.get("/tracks")
 def list_tracks(
     q: Optional[str] = Query(None, max_length=200, description="Search title, artist, album, folder, song ID"),
-    folder: Optional[str] = Query(None, description="Folder path; includes subfolders"),
+    folder: Optional[str] = Query(None, description='Folder path; includes subfolders. "(no-archive)" = everything except _ARCHIVE'),
     status: Optional[str] = Query(None, pattern=r"^(intake|active|archived|deleted|all)$",
                                   description=STATUS_DESCRIPTION),
     genre: Optional[str] = Query(None, description='Genre name, or "(none)"'),
     album: Optional[str] = Query(None, description='Album name, or "(none)"'),
+    sort: str = Query("path", pattern=r"^(path|added|updated|title|artist|album|folder|length)$",
+                      description="path (default), added / updated (newest first), title, artist, album, folder, length (longest first)"),
     settings: Settings = Depends(get_settings),
 ) -> list[dict[str, Any]]:
-    """Tracks matching every filter given, sorted by path."""
+    """Tracks matching every filter given, in the chosen order."""
     return db.list_tracks(settings.db_path, search=q, folder=folder, status=status,
-                          genre=genre, album=album)
+                          genre=genre, album=album, sort=sort)
 
 
 @router.get("/tracks/{song_id}")

@@ -29,6 +29,21 @@ SCHEMA_VERSION = 2
 # Track statuses (tracks.status).
 STATUSES = ("intake", "active", "archived", "deleted")
 
+# Special folder filter value: every folder except _ARCHIVE and its subfolders.
+NO_ARCHIVE = "(no-archive)"
+
+# Sort choices for list_tracks: name -> ORDER BY clause (path breaks ties).
+SORTS = {
+    "path": "path COLLATE NOCASE",
+    "added": "added_at DESC, path COLLATE NOCASE",
+    "updated": "updated_at DESC, path COLLATE NOCASE",
+    "title": "title COLLATE NOCASE, path COLLATE NOCASE",
+    "artist": "artist IS NULL, artist COLLATE NOCASE, title COLLATE NOCASE",
+    "album": "album IS NULL, album COLLATE NOCASE, track, title COLLATE NOCASE",
+    "folder": "folder COLLATE NOCASE, title COLLATE NOCASE",
+    "length": "duration_s IS NULL, duration_s DESC, path COLLATE NOCASE",
+}
+
 
 class DatabaseError(RuntimeError):
     """Raised at startup when library.db is missing or has the wrong version."""
@@ -107,7 +122,10 @@ def _track_filters(
         where.append("(" + " OR ".join(f"{f} LIKE ? ESCAPE '\\'" for f in fields) + ")")
         params.extend([pattern] * len(fields))
 
-    if folder:
+    if folder == NO_ARCHIVE:
+        # Everything except _ARCHIVE and its subfolders.
+        where.append("folder <> '_ARCHIVE' AND substr(folder, 1, 9) <> '_ARCHIVE/'")
+    elif folder:
         # The folder itself and everything below it.
         where.append("(folder = ? OR substr(folder, 1, ?) = ?)")
         params.extend([folder, len(folder) + 1, folder + "/"])
@@ -150,21 +168,23 @@ def list_tracks(
     genre: Optional[str] = None,
     album: Optional[str] = None,
     ids: Optional[list[str]] = None,
+    sort: str = "path",
 ) -> list[dict[str, Any]]:
     """
-    List tracks from v_tracks, sorted by path.
+    List tracks from v_tracks.
 
     search: text matched against title, artist, album, folder and song ID
-    folder: a folder path; includes its subfolders
+    folder: a folder path; includes its subfolders. NO_ARCHIVE = all but _ARCHIVE
     status: one of STATUSES, "all", or None (= everything except deleted)
     genre / album: exact name, or "(none)" for tracks without one
     ids:    restrict to these song IDs
+    sort:   a key of SORTS (path, added and updated newest first, ...)
     """
     where, params = _track_filters(search, folder, status, genre, album, ids)
     sql = "SELECT * FROM v_tracks"
     if where:
         sql += " WHERE " + " AND ".join(where)
-    sql += " ORDER BY path COLLATE NOCASE"
+    sql += " ORDER BY " + SORTS.get(sort, SORTS["path"])
     with connect(db_path) as conn:
         rows = conn.execute(sql, params).fetchall()
     return [_row_to_dict(row) for row in rows]

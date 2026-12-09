@@ -60,7 +60,7 @@ def download_track(
 def download_zip(
     ids: Optional[str] = Query(None, description="Comma-separated song IDs, e.g. 0001,05cd"),
     q: Optional[str] = Query(None, max_length=200, description="Same search as GET /tracks"),
-    folder: Optional[str] = Query(None, description="Folder path; includes subfolders"),
+    folder: Optional[str] = Query(None, description='Folder path; includes subfolders. "(no-archive)" = everything except _ARCHIVE'),
     status: Optional[str] = Query(None, pattern=r"^(intake|active|archived|deleted|all)$"),
     genre: Optional[str] = Query(None),
     album: Optional[str] = Query(None),

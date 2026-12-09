@@ -74,21 +74,38 @@ Background mode: `docker compose up -d --build`, logs: `docker compose logs -f`.
 
 ## Web page
 
+* **Top bar:** Library and Playlists tabs, **Log** (the activity log: every
+  save, move, delete, playlist change, download result and error, newest
+  first, kept in this browser, last 300 entries) and ⋮ (API docs, Log out).
 * **Add tracks:** paste URLs, one per line. Playlist URLs add every item; a
   video link that also names a playlist (`watch?v=...&list=...`) adds only the
-  video. Progress shows under Downloads, with a Cancel button per job.
-* **Library:** every track, filtered by folder (subfolders included), status,
-  genre and album, plus a search box (title, artist, album, folder, song ID).
-  The Columns button chooses which fields show. Each row has Edit, Play,
-  + Playlist and Download. "+ Playlist" adds the track to the playlist chosen
-  in the list above the table (active tracks only). "Download shown (zip)" zips whatever the filters show.
-* **Database (.db / .csv):** a consistent copy of library.db, or every track as
-  CSV.
+  video. Running and queued downloads show with a Cancel button; finished ones
+  fold under "N finished". The Downloads ⋮ has Clear finished, Show/Hide
+  finished and Cancel all.
+* **Library toolbar** (stays at the top while scrolling): search, **Filters**
+  (folder, including "All except _ARCHIVE"; status; genre; album; sort: folder
+  and file name, recently added, recently changed, title, artist, album,
+  folder then title, longest first; Reset filters), ⋮ (Download shown as zip,
+  Database .db/.csv, Reset filters), the **Intake** button (shows only
+  `_INTAKE` tracks, with their count) and **Playlist mode**. Search, filters
+  and sort are remembered in this browser.
+* **Tracks:** click or tap a row to open the editor. Each row has Play and ⋮
+  (Edit, Download, Copy song ID). Rows are drawn 100 at a time ("Show more").
+  On a phone-sized screen the table becomes two-line cards. The Columns button
+  (table header, desktop) chooses which fields show.
+* **Playlist mode:** a banner chooses the playlist; every row gets a + at the
+  far left. Tracks already in that playlist show ✓ (pressing it adds the track
+  again). "Undo last" removes the most recent addition. Only active tracks can
+  be added.
+* **Player:** plays through the list it was started from (the library as
+  filtered, or a playlist via ▶ Play in the Playlists tab), with ⏮ ⏭.
 
 ## Editor
 
 One editor for every track: reviewing a new track in `_INTAKE` and editing a
-library track are the same thing. Nothing is saved until Submit.
+library track are the same thing. Nothing is saved until Submit. ‹ Previous
+and Next › step through the library list as it is shown (unsaved changes are
+not saved; the first press warns). On a phone the editor fills the screen.
 
 * **Cover (left):** the current embedded cover. Replace it by uploading an
   image, or by giving an image link or a video link (that video's thumbnail is
@@ -204,7 +221,7 @@ docs: <http://localhost:8001/docs>.
 | POST | `/ingest` | `{"urls": ["..."]}` queues one job per URL (HTTP 202) |
 | GET | `/jobs`, `/jobs/{id}` | job status: `queued`, `running`, `done`, `failed`, `cancelled` |
 | POST | `/jobs/{id}/cancel` | cancel a queued or running job |
-| GET | `/tracks` | list tracks; filters `q`, `folder`, `status`, `genre`, `album` |
+| GET | `/tracks` | list tracks; filters `q`, `folder` (`(no-archive)` = all but `_ARCHIVE`), `status`, `genre`, `album`; `sort` = path, added, updated, title, artist, album, folder, length |
 | GET | `/tracks/{song_id}` | one track |
 | POST | `/tracks/{song_id}` | edit (multipart form): fields, `folder`, `cover_action` keep/replace/remove, `cover` file. A field left out is kept; sent empty is cleared |
 | DELETE | `/tracks/{song_id}` | delete the file, keep the row as `deleted` |

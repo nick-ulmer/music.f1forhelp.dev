@@ -11,6 +11,10 @@ playlist job saves several tracks and reports them all in `track_ids`.
 Why ONE worker: downloads run one at a time. That keeps CPU and bandwidth use
 predictable and means two downloads can never race to write the same file.
 
+Cancel: a queued job is dropped before it starts. A running job stops at the
+next check (during a download, before an item is saved); the item in progress
+is discarded and the items already saved stay.
+
 Limits of this first version (by design):
 * Jobs live in memory only. Restarting the server forgets the job list and any
   queued-but-not-started work. Finished tracks are safe: they are in the
@@ -29,12 +33,13 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
 from app.db import now_utc_iso
-from app.services.errors import IngestError
+from app.services.errors import IngestError, JobCancelled
 
 logger = logging.getLogger(__name__)
 
-# Job lifecycle: queued -> running -> done | failed
-QUEUED, RUNNING, DONE, FAILED = "queued", "running", "done", "failed"
+# Job lifecycle: queued -> running -> done | failed | cancelled
+QUEUED, RUNNING, DONE, FAILED, CANCELLED = "queued", "running", "done", "failed", "cancelled"
+FINISHED = (DONE, FAILED, CANCELLED)
 
 
 @dataclass
@@ -61,6 +66,8 @@ class Job:
     problems: list[str] = field(default_factory=list)
     created_at: str = field(default_factory=now_utc_iso)
     finished_at: Optional[str] = None
+    # Set by cancel(); the download checks it between steps.
+    cancel_requested: threading.Event = field(default_factory=threading.Event, repr=False, compare=False)
     # The worker thread writes and web threads read, so guard changes.
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
 
@@ -125,6 +132,23 @@ class JobManager:
         self._queue.put(job)
         return job
 
+    def cancel(self, job_id: str) -> Optional[Job]:
+        """
+        Ask a job to stop. A queued job is marked cancelled at once (the worker
+        skips it); a running job stops at its next check. Finished jobs are
+        left as they are. Returns the job, or None if the id is unknown.
+        """
+        job = self.get(job_id)
+        if job is None:
+            return None
+        job.cancel_requested.set()
+        with job._lock:
+            if job.status == QUEUED:
+                job.status, job.stage, job.finished_at = CANCELLED, "Cancelled", now_utc_iso()
+            elif job.status == RUNNING:
+                job.stage = "Cancelling"
+        return job
+
     def get(self, job_id: str) -> Optional[Job]:
         with self._jobs_lock:
             return self._jobs.get(job_id)
@@ -139,7 +163,7 @@ class JobManager:
         """Forget the oldest FINISHED jobs once the list grows too long."""
         while len(self._jobs) > self._max_history:
             oldest_finished = next(
-                (jid for jid, j in self._jobs.items() if j.status in (DONE, FAILED)), None
+                (jid for jid, j in self._jobs.items() if j.status in FINISHED), None
             )
             if oldest_finished is None:
                 break  # everything is still active; keep it all
@@ -151,6 +175,8 @@ class JobManager:
             job = self._queue.get()
             if job is None:
                 return
+            if job.cancel_requested.is_set():
+                continue  # cancelled while it was waiting
             self._run(job)
 
     def _run(self, job: Job) -> None:
@@ -165,6 +191,10 @@ class JobManager:
                 )
             else:
                 job.update(status=DONE, stage="Done", progress=100, finished_at=now_utc_iso())
+        except JobCancelled:
+            n = len(job.track_ids)
+            job.update(status=CANCELLED, stage=f"Cancelled ({n} added before cancel)",
+                       finished_at=now_utc_iso())
         except IngestError as exc:
             # Expected failure: show its message to the user.
             job.update(status=FAILED, stage="Failed", error=str(exc), finished_at=now_utc_iso())

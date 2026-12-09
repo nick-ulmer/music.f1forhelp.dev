@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
 
-from mutagen.id3 import APIC, ID3, ID3NoHeaderError
+from app.services import covers
 
 logger = logging.getLogger(__name__)
 
@@ -70,19 +70,13 @@ def build_metadata(info: dict[str, Any]) -> TrackMetadata:
 # ---------------------------------------------------------------------------
 def embed_cover(path: Path, cover_path: Optional[Path]) -> None:
     """
-    Embed the downloaded thumbnail as the front cover (MP3 only for now).
+    Embed the downloaded thumbnail (already converted to JPEG by yt-dlp) as the
+    front cover. Works for every format covers.py supports.
     Problems are logged, never raised: a missing cover must not lose a download.
     """
-    if not cover_path or not cover_path.is_file() or path.suffix.lower() != ".mp3":
+    if not cover_path or not cover_path.is_file():
         return
     try:
-        try:
-            tags = ID3(path)
-        except ID3NoHeaderError:
-            tags = ID3()
-        mime = "image/png" if cover_path.suffix.lower() == ".png" else "image/jpeg"
-        tags.delall("APIC")
-        tags.add(APIC(encoding=1, mime=mime, type=3, desc="Cover", data=cover_path.read_bytes()))
-        tags.save(path, v2_version=3, v1=0)
+        covers.write_cover(path, cover_path.read_bytes())
     except Exception:
         logger.warning("Could not embed cover art in %s", path, exc_info=True)

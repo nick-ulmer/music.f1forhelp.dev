@@ -46,6 +46,13 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     settings.intake_dir.mkdir(exist_ok=True)
     shutil.rmtree(settings.incoming_dir, ignore_errors=True)
     settings.incoming_dir.mkdir(exist_ok=True)
+    # The editor's work folder is never cleared automatically (see editor.py).
+    settings.edit_dir.mkdir(exist_ok=True)
+    leftovers = sorted(p.name for p in settings.edit_dir.iterdir())
+    if leftovers:
+        logging.getLogger(__name__).warning(
+            "%s is not empty: an edit was interrupted. Check these files by hand: %s",
+            settings.edit_dir, ", ".join(leftovers))
 
     jobs = JobManager(lambda job: intake.ingest_url(job, settings))
 

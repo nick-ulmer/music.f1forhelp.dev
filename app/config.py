@@ -75,6 +75,16 @@ class Settings:
         """
         return self.intake_dir / ".tmp"
 
+    @property
+    def edit_dir(self) -> Path:
+        """
+        Where the editor prepares a changed file before swapping it in (see
+        services/editor.py). Same file system as the library, so the swap is a
+        rename. NOT cleared at startup: a leftover file there after a crash may
+        be the only copy of a track, so it is reported instead.
+        """
+        return self.intake_dir / ".edit"
+
     # ------------------------------------------------------------------------
     @classmethod
     def from_env(cls) -> "Settings":

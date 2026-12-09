@@ -6,6 +6,7 @@ New tracks land in _INTAKE with status 'intake' (see services/intake.py).
 POST /ingest           add one or more URLs (single tracks or playlists); one job per URL
 GET  /jobs             recent jobs, newest first
 GET  /jobs/{job_id}    one job's status
+POST /jobs/{job_id}/cancel   stop a queued or running job
 
 Authentication is NOT declared here; the central router in routes/__init__.py
 applies it to every router in this group at once.
@@ -66,6 +67,19 @@ def list_jobs(request: Request) -> list[dict[str, Any]]:
 def get_job(job_id: str, request: Request) -> dict[str, Any]:
     """Status of one job: queued, running, done or failed."""
     job = request.app.state.jobs.get(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return job.to_dict()
+
+
+@router.post("/jobs/{job_id}/cancel")
+def cancel_job(job_id: str, request: Request) -> dict[str, Any]:
+    """
+    Cancel a job. Queued: it never starts. Running: it stops at the next check;
+    the item being downloaded is discarded (no file, no row, no song ID used)
+    and the items already added stay. A finished job is returned unchanged.
+    """
+    job = request.app.state.jobs.cancel(job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found")
     return job.to_dict()

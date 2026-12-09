@@ -7,7 +7,7 @@ yt-dlp downloads and converts the items one after another into a scratch folder
 
   1. take the site's metadata as given (title unchanged; artist and year
      only from the site's own fields; nothing is guessed)
-  2. embed the thumbnail as cover art (MP3)
+  2. embed the thumbnail as cover art
   3. in ONE database transaction:
        - take meta.next_song_id and advance it
        - add the tracks row: status 'intake', folder '_INTAKE'
@@ -138,6 +138,7 @@ def ingest_url(job: Job, settings: Settings) -> None:
             on_item=on_item,
             on_progress=on_progress,
             on_stage=on_stage,
+            should_stop=job.cancel_requested.is_set,
         )
         job.update(skipped=report.skipped, problems=report.failed)
     finally:

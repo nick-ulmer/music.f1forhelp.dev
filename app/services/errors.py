@@ -11,3 +11,7 @@ message, so internal details never leak into the page.
 
 class IngestError(Exception):
     """A user-facing, expected failure while adding a track."""
+
+
+class JobCancelled(Exception):
+    """The user pressed Cancel; the job stops and the item in progress is discarded."""

@@ -4,8 +4,10 @@ routes package - the single place where every endpoint is assembled.
 Layout
 ------
     pages.py      HTML page + login/logout + /health                (browser side)
-    ingest.py     POST /ingest, GET /jobs, GET /jobs/{id}
-    tracks.py     GET /tracks, GET /tracks/{song_id}
+    ingest.py     POST /ingest, GET /jobs, GET /jobs/{id}, POST /jobs/{id}/cancel
+    tracks.py     GET /tracks, GET/POST/DELETE /tracks/{song_id},
+                  GET /tracks/{song_id}/cover,
+                  POST /covers/fetch
     library.py    GET /folders, GET /genres, GET /albums
     downloads.py  GET /tracks/{song_id}/download, GET /downloads/zip,
                   GET /database, GET /database.csv

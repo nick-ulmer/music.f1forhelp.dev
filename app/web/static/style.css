@@ -70,7 +70,7 @@ input[type="text"], input[type="url"], input[type="password"], input[type="searc
 }
 input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 
-button, a.button {
+button, a.button, label.button {
   display: inline-block;
   padding: 9px 16px;
   border: 1px solid var(--accent);
@@ -82,11 +82,11 @@ button, a.button {
   text-decoration: none;
 }
 button:disabled { opacity: 0.5; cursor: default; }
-button.secondary, a.button.secondary {
+button.secondary, a.button.secondary, label.button.secondary {
   background: transparent; color: var(--text); border-color: var(--border);
 }
 button.danger { background: transparent; color: var(--danger); border-color: var(--border); }
-button.small, a.button.small { padding: 4px 10px; font-size: 13px; }
+button.small, a.button.small, label.button.small { padding: 4px 10px; font-size: 13px; }
 
 .stack { display: flex; flex-direction: column; gap: 8px; }
 textarea { font-family: inherit; resize: vertical; }
@@ -271,6 +271,53 @@ body.player-open { padding-bottom: 76px; }
   .player { flex-wrap: wrap; }
   .player-track { order: -1; width: 100%; }
 }
+
+/* ---- Track editor ------------------------------------------------------- */
+.editor {
+  width: min(960px, 96vw);
+  max-height: 94vh;
+  padding: 20px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.editor::backdrop { background: rgb(0 0 0 / 50%); }
+.editor h2 { font-size: 16px; margin: 0 0 14px; }
+.editor-body { display: grid; grid-template-columns: 300px 1fr; gap: 20px; }
+@media (max-width: 720px) { .editor-body { grid-template-columns: 1fr; } }
+.editor-cover { display: flex; flex-direction: column; gap: 8px; }
+.cover-box {
+  width: 100%; aspect-ratio: 1 / 1;
+  border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--bg);
+  display: flex; align-items: center; justify-content: center; overflow: hidden;
+}
+.cover-box img { width: 100%; height: 100%; object-fit: contain; }
+.cover-box img.hidden, .cover-empty.hidden { display: none; }
+.small-text { font-size: 13px; }
+.file-button { text-align: center; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.editor-fields { display: flex; flex-direction: column; gap: 8px; }
+.editor-fields label { display: flex; flex-direction: column; gap: 3px; font-size: 13px; }
+.editor-fields .field-name .muted { font-size: 12px; }
+.editor-fields input, .editor-fields textarea { padding: 7px 10px; }
+.editor-fields select, .editor-cover input {
+  padding: 7px 10px;
+  border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--bg); color: var(--text); font: inherit;
+}
+.editor-cover input { width: 100%; }
+.editor-fields select:disabled { opacity: 0.6; }
+.field-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.path-preview { font-size: 13px; word-break: break-all; padding: 8px 10px;
+  border: 1px dashed var(--border); border-radius: var(--radius); }
+.editor-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+.confirm { display: flex; gap: 8px; align-items: center; justify-content: flex-end;
+  margin-top: 12px; color: var(--danger); }
+.confirm.hidden { display: none; }
+.job .state.cancelled { color: var(--muted); }
+.job .job-actions { grid-column: 2; text-align: right; }
 
 /* ---- Login page --------------------------------------------------------- */
 .login-box { max-width: 340px; margin: 18vh auto 0; }

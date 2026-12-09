@@ -5,7 +5,8 @@ folders, plus `library.db`, the database that describes every track. The
 database is the source of truth: tags and file names are written from it.
 
 The server shows the library on a web page and through an API, downloads new
-tracks from URLs into `_INTAKE`, and serves files, zips and the database.
+tracks from URLs into `_INTAKE`, lets you review and edit every track (one
+editor for intake and library tracks), and serves files, zips and the database.
 
 ```
 music.f1forhelp.dev/
@@ -27,6 +28,8 @@ data/music/
   library.db       the database (schema version 2)
   Chinese/ Electronic/ English/ Game/ Japanese/ Uncategorized/
   _INTAKE/         downloaded tracks waiting for review
+    .tmp/          scratch space for downloads (cleared at every start)
+    .edit/         the editor's work folder (never cleared automatically)
   _ARCHIVE/        kept for history, not synced by default
   _PLAYLISTS/      generated .m3u8 files
 ```
@@ -70,21 +73,50 @@ Background mode: `docker compose up -d --build`, logs: `docker compose logs -f`.
 
 ## Web page
 
-* **Add tracks:** paste URLs, one per line. Playlist URLs add every item.
-  Progress shows under Downloads.
+* **Add tracks:** paste URLs, one per line. Playlist URLs add every item; a
+  video link that also names a playlist (`watch?v=...&list=...`) adds only the
+  video. Progress shows under Downloads, with a Cancel button per job.
 * **Library:** every track, filtered by folder (subfolders included), status,
   genre and album, plus a search box (title, artist, album, folder, song ID).
-  The Columns button chooses which fields show. Each row has Play and
+  The Columns button chooses which fields show. Each row has Edit, Play and
   Download. "Download shown (zip)" zips whatever the filters show.
 * **Database (.db / .csv):** a consistent copy of library.db, or every track as
   CSV.
+
+## Editor
+
+One editor for every track: reviewing a new track in `_INTAKE` and editing a
+library track are the same thing. Nothing is saved until Submit.
+
+* **Cover (left):** the current embedded cover. Replace it by uploading an
+  image, or by giving an image link or a video link (that video's thumbnail is
+  used). Or remove it. A new cover is only a preview until Submit. Every new
+  cover is converted to JPEG with ffmpeg.
+* **Fields:** title, artist (several as `A/B`), album and genre (lists from the
+  albums and genres tables), year, track, disc, comment, source URL, notes.
+  New albums, genres and folders are added in DB Browser, not here.
+* **Folder:** locked until title, artist and genre are filled in. Choices:
+  every library folder, `_INTAKE` (to review again later), `_ARCHIVE/_Misc`
+  (the only archive target) and Delete. The status follows the folder:
+  `_INTAKE` = intake, `_ARCHIVE/...` = archived, anything else = active. The
+  resulting status and path are shown before you submit.
+* **Delete:** asks for confirmation, removes the file and keeps the row with
+  status `deleted`. Deleted tracks cannot be edited or restored.
+
+Submit is all or nothing. The changed file is prepared as a copy in
+`_INTAKE/.edit` (tags and cover written there), swapped into place, and only
+then is the database committed; the original file is kept until the commit
+has succeeded. If anything fails, the database is rolled back and the original
+file stays where it was. The server never overwrites another file. If a crash
+ever leaves files in `_INTAKE/.edit`, the server logs them at startup; check
+them by hand.
 
 ## Intake
 
 One job per URL. For each downloaded item:
 
 1. yt-dlp downloads the best audio, ffmpeg converts it (`AUDIO_FORMAT`), and the
-   thumbnail is embedded as cover art (MP3).
+   thumbnail is embedded as cover art.
 2. The site's metadata is stored as given: the title exactly as the site
    gives it (no cleanup, no "Artist - Title" split), so the file name is built
    from the original title. Artist and year are filled only from the site's own
@@ -99,14 +131,19 @@ One job per URL. For each downloaded item:
    used up.
 
 There is no duplicate check: the same URL can be added again. Downloads run
-one at a time. The job list lives in memory and is forgotten on restart;
+one at a time.
+
+Cancel: a queued job never starts. A running job stops at the next check
+(while downloading, and before each item is saved); the item in progress is
+discarded (no file, no row, no song ID used) and items saved before stay. The job list lives in memory and is forgotten on restart;
 finished tracks are safe.
 
 ## Tags written into files
 
 From library.db (`v_tracks`): title, artist, album, album artist (from the
 albums table), year, track, disc, genre, and comment (`source_url | comment`).
-An empty field removes that tag. Cover art and other tags are left alone.
+An empty field removes that tag. Other tags are left alone. Cover art is
+embedded at intake and otherwise changed only by the editor.
 
 * MP3 and WAV: ID3v2.3, old ID3v1 removed. Several artists (`A/B` in the
   database) are written the ID3v2.3 way, as one `A/B` value.
@@ -131,9 +168,14 @@ docs: <http://localhost:8001/docs>.
 | Method | Path | Purpose |
 |---|---|---|
 | POST | `/ingest` | `{"urls": ["..."]}` queues one job per URL (HTTP 202) |
-| GET | `/jobs`, `/jobs/{id}` | job status: `queued`, `running`, `done`, `failed` |
+| GET | `/jobs`, `/jobs/{id}` | job status: `queued`, `running`, `done`, `failed`, `cancelled` |
+| POST | `/jobs/{id}/cancel` | cancel a queued or running job |
 | GET | `/tracks` | list tracks; filters `q`, `folder`, `status`, `genre`, `album` |
 | GET | `/tracks/{song_id}` | one track |
+| POST | `/tracks/{song_id}` | edit (multipart form): fields, `folder`, `cover_action` keep/replace/remove, `cover` file. A field left out is kept; sent empty is cleared |
+| DELETE | `/tracks/{song_id}` | delete the file, keep the row as `deleted` |
+| GET | `/tracks/{song_id}/cover` | the embedded cover image (404 if none) |
+| POST | `/covers/fetch` | `{"url": "..."}` returns a JPEG from an image or video link (editor preview; saves nothing) |
 | GET | `/tracks/{song_id}/download` | the audio file (supports HTTP Range) |
 | GET | `/folders`, `/genres`, `/albums` | the library's structure, with track counts |
 | GET | `/downloads/zip` | zip of tracks; same filters as `/tracks`, or `ids=0001,05ce` |
@@ -155,13 +197,15 @@ deleted tracks are left out. `genre=(none)` / `album=(none)` find tracks without
 | `jobs.py` | in-memory job queue and the single background worker |
 | `routes/__init__.py` | the central router; applies auth to every API group |
 | `routes/pages.py` | login, logout, main page, health check |
-| `routes/ingest.py` | `/ingest`, `/jobs` |
-| `routes/tracks.py` | `/tracks`, `/tracks/{song_id}` |
+| `routes/ingest.py` | `/ingest`, `/jobs`, job cancel |
+| `routes/tracks.py` | `/tracks`, edit, delete, cover, `/covers/fetch` |
 | `routes/library.py` | `/folders`, `/genres`, `/albums` |
 | `routes/downloads.py` | file, zip and database downloads |
 | `routes/deps.py` | shared helpers (settings lookup, "track or 404") |
 | `services/ytdlp.py` | the only code that talks to yt-dlp |
-| `services/tagging.py` | first-pass track info (as the site gives it), cover embedding |
+| `services/tagging.py` | first-pass track info (as the site gives it), thumbnail embedding |
+| `services/covers.py` | read, convert (ffmpeg to JPEG), fetch and write cover art |
+| `services/editor.py` | one-step edit (fields, folder/status, cover) and delete |
 | `services/tagwriter.py` | makes a file match its database row: tags, move/rename, size + hash |
 | `services/intake.py` | the intake pipeline |
 | `services/library.py` | safe lookup of files inside the library folder |
@@ -179,5 +223,5 @@ docker compose up -d
 
 ## Not built yet
 
-Review and editing of tracks, archive/delete, playlists, the updated Android
-app, backups.
+Bulk edits, restoring deleted tracks, creating albums/genres/folders from the
+page, playlists, the updated Android app, backups.

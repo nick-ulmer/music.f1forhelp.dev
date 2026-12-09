@@ -17,6 +17,13 @@ right away, before yt-dlp moves on to the next playlist item.
 A problem with one playlist item (video unavailable, a failed save) is recorded
 and the remaining items still download.
 
+A link to a video inside a playlist (watch?v=...&list=...) downloads only that
+video ("noplaylist"). A link to the playlist itself still downloads the list.
+
+Cancel: `should_stop()` is checked while downloading and before each item is
+saved. When it returns True, JobCancelled is raised: the item in progress is
+not saved (no file, no row, no song ID used); items saved before stay.
+
 Keeping this isolated means the rest of the app never imports yt-dlp directly.
 """
 
@@ -31,9 +38,9 @@ from urllib.parse import urlparse
 
 import yt_dlp
 from yt_dlp.postprocessor import PostProcessor
-from yt_dlp.utils import DownloadError, unsmuggle_url
+from yt_dlp.utils import DownloadCancelled, DownloadError, unsmuggle_url
 
-from app.services.errors import IngestError
+from app.services.errors import IngestError, JobCancelled
 
 logger = logging.getLogger(__name__)
 
@@ -130,10 +137,12 @@ class _ItemProcessor(PostProcessor):
     rest of a playlist keeps downloading.
     """
 
-    def __init__(self, on_item: Callable[[DownloadedItem], None], failed: list[str]) -> None:
+    def __init__(self, on_item: Callable[[DownloadedItem], None], failed: list[str],
+                 should_stop: Callable[[], bool]) -> None:
         super().__init__()
         self._on_item = on_item
         self._failed = failed
+        self._should_stop = should_stop
 
     def run(self, information: dict[str, Any]) -> tuple[list[str], dict[str, Any]]:
         filepath = information.get("filepath")
@@ -146,6 +155,10 @@ class _ItemProcessor(PostProcessor):
             return [], information
 
         audio_path = Path(filepath)
+        if self._should_stop():
+            # Cancelled: this item is discarded, not saved.
+            audio_path.unlink(missing_ok=True)
+            raise DownloadCancelled("cancelled by the user")
         try:
             self._on_item(
                 DownloadedItem(
@@ -171,6 +184,7 @@ def download_audio(
     on_item: Callable[[DownloadedItem], None],
     on_progress: Callable[[Progress], None],
     on_stage: Callable[[str], None],
+    should_stop: Callable[[], bool] = lambda: False,
 ) -> DownloadReport:
     """
     Download `url` (a single track or a playlist) into `workdir`.
@@ -180,6 +194,7 @@ def download_audio(
                       failure, which is recorded without stopping a playlist.
     on_progress:      called with the current item's download progress.
     on_stage:         called with a short stage name such as "converting".
+    should_stop:      returns True once the user has cancelled the job.
 
     Returns a report of skipped and failed items. Raises IngestError only when
     yt-dlp itself cannot run at all.
@@ -190,6 +205,8 @@ def download_audio(
     collector = _ErrorCollector()
 
     def progress_hook(data: dict[str, Any]) -> None:
+        if should_stop():
+            raise DownloadCancelled("cancelled by the user")
         item = data.get("info_dict") or {}
         index, total = item.get("playlist_index"), item.get("n_entries")
         status = data.get("status")
@@ -216,6 +233,8 @@ def download_audio(
 
     options: dict[str, Any] = {
         "format": "bestaudio/best",
+        # A video link that also names a playlist (&list=...) gets only the video.
+        "noplaylist": True,
         # %(id)s keeps the working file name simple and collision-free; the
         # final, human-readable name is chosen later from the cleaned metadata.
         "outtmpl": str(workdir / "%(id)s.%(ext)s"),
@@ -242,10 +261,17 @@ def download_audio(
         with yt_dlp.YoutubeDL(options) as ydl:
             # "after_move": runs per item after conversion, with info["filepath"]
             # pointing at the final converted audio file.
-            ydl.add_post_processor(_ItemProcessor(on_item, failed), when="after_move")
+            ydl.add_post_processor(_ItemProcessor(on_item, failed, should_stop), when="after_move")
             ydl.extract_info(url, download=True)
+    except DownloadCancelled as exc:
+        raise JobCancelled() from exc
     except DownloadError as exc:
+        if should_stop():
+            raise JobCancelled() from exc
         raise IngestError(_clean_message(exc)) from exc
+
+    if should_stop():
+        raise JobCancelled()
 
     # Problems yt-dlp reported itself (unavailable video, HTTP errors, unsupported URL).
     failed.extend(collector.errors)

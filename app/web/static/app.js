@@ -8,7 +8,9 @@
    - submits the URL list (single tracks or playlists) to POST /ingest and
      polls GET /jobs to show download progress; new tracks land in _INTAKE
 
-   Editing and deleting tracks come later.
+   - the track editor (Edit button on each row): fields, cover, folder;
+     archive, back to _INTAKE and delete are all done there
+   - Cancel button on queued and running downloads
 
    Security note: every piece of text that came from the server (titles,
    artists, URLs, error messages) is inserted with textContent, never
@@ -21,11 +23,9 @@
 
 /** Fetch JSON from our API; send the browser to /login if the session expired. */
 async function api(path, options = {}) {
-  const response = await fetch(path, {
-    credentials: "same-origin",
-    headers: { "Content-Type": "application/json" },
-    ...options,
-  });
+  // A FormData body (the editor) sets its own Content-Type.
+  const headers = options.body instanceof FormData ? {} : { "Content-Type": "application/json" };
+  const response = await fetch(path, { credentials: "same-origin", headers, ...options });
   if (response.status === 401) {
     window.location.href = "/login";
     throw new Error("Not authenticated");
@@ -36,7 +36,9 @@ async function api(path, options = {}) {
     try { message = (await response.json()).detail || message; } catch (_) { /* not JSON */ }
     throw new Error(message);
   }
-  return response.status === 204 ? null : response.json();
+  if (response.status === 204) return null;
+  const type = response.headers.get("Content-Type") || "";
+  return type.startsWith("application/json") ? response.json() : response.blob();
 }
 
 /** Create an element with optional class and text in one call. */
@@ -269,9 +271,13 @@ function option(value, text) {
   return node;
 }
 
+// The folder, genre and album lists, kept for the editor too.
+let libraryLists = { folders: [], genres: [], albums: [] };
+
 /** Fill the folder, genre and album lists (at startup and after new downloads). */
 async function loadFilters() {
   const [folders, genres, albums] = await Promise.all([api("/folders"), api("/genres"), api("/albums")]);
+  libraryLists = { folders, genres, albums };
   // Keep the current choices when the lists are refilled.
   const chosen = [folderFilter.value, genreFilter.value, albumFilter.value];
 
@@ -343,7 +349,16 @@ function renderTrackRow(track, columns) {
   const download = el("a", "button secondary small", "Download");
   download.href = `/tracks/${track.song_id}/download`;
 
-  actions.append(play, download);
+  const edit = el("button", "button secondary small", "Edit");
+  edit.type = "button";
+  if (track.status === "deleted") {
+    edit.disabled = true;
+    edit.title = "Deleted tracks cannot be edited";
+  } else {
+    edit.addEventListener("click", () => openEditor(track.song_id));
+  }
+
+  actions.append(edit, play, download);
   row.append(actions);
   return row;
 }
@@ -553,7 +568,7 @@ async function refreshJobs() {
   // Reload the library when a job newly finishes successfully.
   let libraryChanged = false;
   for (const job of jobs) {
-    if (job.status === "done" && !finishedJobIds.has(job.id)) {
+    if ((job.status === "done" || job.status === "cancelled") && !finishedJobIds.has(job.id)) {
       finishedJobIds.add(job.id);
       if (!firstJobsLoad) libraryChanged = true;
     }
@@ -587,6 +602,20 @@ function renderJob(job) {
   if (job.status === "failed") label = job.error || "Failed";
   box.append(el("div", `state ${job.status}`, label));
 
+  if (job.status === "queued" || job.status === "running") {
+    const cancel = el("button", "button danger small", "Cancel");
+    cancel.type = "button";
+    cancel.disabled = job.stage === "Cancelling";
+    cancel.addEventListener("click", async () => {
+      cancel.disabled = true;
+      try { await api(`/jobs/${job.id}/cancel`, { method: "POST" }); } catch (error) { console.error(error); }
+      refreshJobs().catch(() => {});
+    });
+    const holder = el("div", "job-actions");
+    holder.append(cancel);
+    box.append(holder);
+  }
+
   // Details of items that were not saved (skipped or failed).
   const notes = [...job.skipped, ...job.problems];
   if (job.status !== "failed" && notes.length) box.append(el("div", "detail", notes.join("\n")));
@@ -611,6 +640,249 @@ async function pollLoop() {
   } catch (_) { /* transient error: try again later */ }
   setTimeout(pollLoop, delay);
 }
+
+
+// --- Track editor -----------------------------------------------------------
+// One dialog for every track. The fields are filled from GET /tracks/{id};
+// nothing is sent until Submit, which posts everything (fields, folder, cover)
+// to POST /tracks/{id} in one request. The server applies it all or nothing.
+// Deleting is chosen in the folder list and confirmed in the dialog.
+
+const editor = document.getElementById("editor");
+const edForm = document.getElementById("editor-form");
+const ed = (name) => document.getElementById(`ed-${name}`);
+const ED_TEXT = ["title", "artist", "year", "track", "disc", "comment", "source_url", "notes"];
+const DELETE_CHOICE = "(delete)";
+const INTAKE = "_INTAKE";
+const ARCHIVE_TARGET = "_ARCHIVE/_Misc";
+
+let editing = null;          // the track as loaded
+let coverAction = "keep";    // keep | replace | remove
+let coverBlob = null;        // the new cover (replace), sent on Submit
+let coverObjectUrl = null;   // preview address for coverBlob
+
+function statusForFolder(folder) {
+  if (folder === INTAKE || folder.startsWith(INTAKE + "/")) return "intake";
+  if (folder === "_ARCHIVE" || folder.startsWith("_ARCHIVE/")) return "archived";
+  return "active";
+}
+
+/** Same rule as the database's v_tracks view: "Title [id].ext". */
+function previewFilename(title, track) {
+  const map = { "\\": "＼", "/": "／", ":": "：", "*": "＊", "?": "？",
+                "\"": "＂", "<": "＜", ">": "＞", "|": "｜" };
+  const clean = (title.replace(/^ +| +$/g, "") || "(untitled)").replace(/[\\/:*?"<>|]/g, (c) => map[c]);
+  return `${clean} [${track.song_id}].${track.extension}`;
+}
+
+/** Folders a track may go to: library folders, _INTAKE, _ARCHIVE/_Misc, its own. */
+function folderChoices(current) {
+  const list = libraryLists.folders.filter((f) => f.kind !== "archive" && f.kind !== "intake");
+  const paths = new Set(list.map((f) => f.path));
+  const extra = [INTAKE, ARCHIVE_TARGET, current].filter((p) => p && !paths.has(p));
+  // Full paths: a closed list shows only the chosen entry, and several
+  // folders share a name (_Misc).
+  return [...list.map((f) => f.path), ...extra]
+    .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
+}
+
+function fillSelect(select, items, current) {
+  select.replaceChildren(option("", "(none)"), ...items.map((name) => option(name, name)));
+  // A value no longer in the table is still shown, so it is not lost silently.
+  if (current && !items.includes(current)) select.append(option(current, `${current} (not in table)`));
+  select.value = current || "";
+}
+
+function setCoverPreview(src) {
+  const img = ed("cover");
+  const empty = ed("no-cover");
+  if (src) {
+    img.src = src;
+    img.classList.remove("hidden");
+    empty.classList.add("hidden");
+  } else {
+    img.removeAttribute("src");
+    img.classList.add("hidden");
+    empty.classList.remove("hidden");
+  }
+}
+
+function setCover(action, blob) {
+  coverAction = action;
+  coverBlob = blob || null;
+  if (coverObjectUrl) URL.revokeObjectURL(coverObjectUrl);
+  coverObjectUrl = blob ? URL.createObjectURL(blob) : null;
+  ed("cover-error").classList.add("hidden");
+  if (action === "replace") {
+    setCoverPreview(coverObjectUrl);
+    ed("cover-state").textContent = "New cover (saved on Submit)";
+  } else if (action === "remove") {
+    setCoverPreview(null);
+    ed("cover-state").textContent = "Cover will be removed on Submit";
+  } else {
+    setCoverPreview(editing && editing.has_cover_art
+      ? `/tracks/${editing.song_id}/cover?t=${encodeURIComponent(editing.updated_at)}` : null);
+    ed("cover-state").textContent = editing && editing.has_cover_art ? "Current cover" : "No cover in the file";
+  }
+  ed("cover-reset").classList.toggle("hidden", action === "keep");
+}
+
+function coverError(message) {
+  ed("cover-error").textContent = message;
+  ed("cover-error").classList.remove("hidden");
+}
+
+/** Lock the folder list until title, artist and genre are filled in. */
+function refreshFolderState() {
+  const select = ed("folder");
+  const ready = ed("title").value.trim() && ed("artist").value.trim() && ed("genre").value;
+  select.disabled = !ready;
+  if (!ready) select.value = editing.folder;
+  ed("folder-hint").textContent = ready ? "" : "(fill in title, artist and genre to change)";
+
+  const folder = select.value;
+  ed("confirm").classList.add("hidden");
+  if (folder === DELETE_CHOICE) {
+    ed("status").textContent = "deleted";
+    ed("path").textContent = "The file will be deleted";
+    ed("submit").textContent = "Delete track";
+    ed("submit").classList.add("danger");
+  } else {
+    ed("status").textContent = statusForFolder(folder);
+    ed("path").textContent = `${folder}/${previewFilename(ed("title").value, editing)}`;
+    ed("submit").textContent = "Submit";
+    ed("submit").classList.remove("danger");
+  }
+}
+
+async function openEditor(songId) {
+  let track;
+  try {
+    track = await api(`/tracks/${songId}`);
+  } catch (error) {
+    alertInPage(error.message);
+    return;
+  }
+  editing = track;
+  ed("id").textContent = `${track.song_id} (${track.status})`;
+  for (const name of ED_TEXT) ed(name).value = track[name] == null ? "" : String(track[name]);
+  fillSelect(ed("album"), libraryLists.albums.map((a) => a.name), track.album);
+  fillSelect(ed("genre"), libraryLists.genres.map((g) => g.name), track.genre);
+
+  const folder = ed("folder");
+  folder.replaceChildren(...folderChoices(track.folder).map((path) => option(path, path)),
+                         option(DELETE_CHOICE, "Delete…"));
+  folder.value = track.folder;
+
+  ed("cover-link").value = "";
+  ed("cover-file").value = "";
+  ed("error").classList.add("hidden");
+  setCover("keep");
+  refreshFolderState();
+  editor.showModal();
+  ed("title").focus();
+}
+
+function alertInPage(message) {
+  // The library card has no general error slot; reuse the add-form's.
+  addError.textContent = message;
+  addError.classList.remove("hidden");
+}
+
+function closeEditor() {
+  editor.close();
+  setCover("keep");
+  editing = null;
+}
+
+for (const id of ["title", "artist", "genre"]) {
+  ed(id).addEventListener("input", refreshFolderState);
+  ed(id).addEventListener("change", refreshFolderState);
+}
+ed("folder").addEventListener("change", refreshFolderState);
+ed("cancel").addEventListener("click", closeEditor);
+ed("cover-reset").addEventListener("click", () => setCover("keep"));
+ed("cover-remove").addEventListener("click", () => setCover("remove"));
+
+ed("cover-file").addEventListener("change", () => {
+  const file = ed("cover-file").files[0];
+  if (file) setCover("replace", file);
+});
+
+ed("cover-link-go").addEventListener("click", async () => {
+  const url = ed("cover-link").value.trim();
+  if (!url) return;
+  const button = ed("cover-link-go");
+  button.disabled = true;
+  ed("cover-state").textContent = "Fetching…";
+  try {
+    const blob = await api("/covers/fetch", { method: "POST", body: JSON.stringify({ url }) });
+    setCover("replace", blob);
+  } catch (error) {
+    setCover(coverAction, coverBlob);  // restore the label
+    coverError(error.message);
+  } finally {
+    button.disabled = false;
+  }
+});
+
+function showEditorError(message) {
+  ed("error").textContent = message;
+  ed("error").classList.remove("hidden");
+}
+
+async function afterSave() {
+  closeEditor();
+  await loadTracks();
+  loadFilters().catch((error) => console.error(error));  // new counts
+}
+
+edForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!editing) return;
+  ed("error").classList.add("hidden");
+
+  if (ed("folder").value === DELETE_CHOICE) {
+    ed("confirm").classList.remove("hidden");  // asks before deleting
+    return;
+  }
+
+  const form = new FormData();
+  for (const name of ED_TEXT) form.append(name, ed(name).value);
+  form.append("album", ed("album").value);
+  form.append("genre", ed("genre").value);
+  form.append("folder", ed("folder").value);
+  form.append("cover_action", coverAction);
+  if (coverAction === "replace" && coverBlob) form.append("cover", coverBlob, "cover");
+
+  ed("submit").disabled = true;
+  try {
+    await api(`/tracks/${editing.song_id}`, { method: "POST", body: form });
+    await afterSave();
+  } catch (error) {
+    showEditorError(error.message);
+  } finally {
+    ed("submit").disabled = false;
+  }
+});
+
+ed("confirm-no").addEventListener("click", () => ed("confirm").classList.add("hidden"));
+ed("confirm-yes").addEventListener("click", async () => {
+  ed("confirm-yes").disabled = true;
+  try {
+    if (playingTrackId === editing.song_id) closePlayer();
+    await api(`/tracks/${editing.song_id}`, { method: "DELETE" });
+    await afterSave();
+  } catch (error) {
+    ed("confirm").classList.add("hidden");
+    showEditorError(error.message);
+  } finally {
+    ed("confirm-yes").disabled = false;
+  }
+});
+
+// Esc closes the dialog without saving; keep the state tidy when it does.
+editor.addEventListener("close", () => { if (editing) closeEditor(); });
 
 // --- Start ------------------------------------------------------------------
 buildColumnsPanel();

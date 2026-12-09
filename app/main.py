@@ -10,6 +10,8 @@ requires environment variables to be set.
 from __future__ import annotations
 
 import logging
+import shutil
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Optional
 
@@ -20,6 +22,8 @@ from starlette.middleware.sessions import SessionMiddleware
 from app import routes
 from app.config import Settings
 from app.db import check_db
+from app.jobs import JobManager
+from app.services import intake
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
 
@@ -37,16 +41,32 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     check_db(settings.db_path)
     logging.getLogger(__name__).info("Library: %s", settings.library_dir)
 
+    # _INTAKE must exist; its .tmp scratch folder is cleared of anything a crash
+    # left behind. Safe: nothing is running yet.
+    settings.intake_dir.mkdir(exist_ok=True)
+    shutil.rmtree(settings.incoming_dir, ignore_errors=True)
+    settings.incoming_dir.mkdir(exist_ok=True)
+
+    jobs = JobManager(lambda job: intake.ingest_url(job, settings))
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        jobs.start()   # background download worker
+        yield
+        jobs.stop()
+
     # The interactive docs page (/docs) and its schema (/openapi.json) are public.
     # They only DESCRIBE the endpoints; calling an endpoint still requires a login
     # cookie or bearer token (see auth.py). /redoc, the alternative docs page, is off.
     app = FastAPI(
         title="Music Server",
+        lifespan=lifespan,
         docs_url="/docs",
         redoc_url=None,
         openapi_url="/openapi.json",
     )
     app.state.settings = settings
+    app.state.jobs = jobs
 
     # Signed-cookie sessions. "lax" stops other sites from making the browser
     # send the cookie on cross-site POSTs; https_only is for when HTTPS is used.

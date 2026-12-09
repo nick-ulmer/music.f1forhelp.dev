@@ -5,8 +5,10 @@
    - loads the filter lists (GET /folders, /genres, /albums)
    - loads GET /tracks into the library table (search, filters, choose columns)
    - per-track play and download, zip of the tracks shown
+   - submits the URL list (single tracks or playlists) to POST /ingest and
+     polls GET /jobs to show download progress; new tracks land in _INTAKE
 
-   Read-only for now: adding, editing and deleting tracks come later.
+   Editing and deleting tracks come later.
 
    Security note: every piece of text that came from the server (titles,
    artists, URLs, error messages) is inserted with textContent, never
@@ -267,9 +269,11 @@ function option(value, text) {
   return node;
 }
 
-/** Fill the folder, genre and album lists. Called once at startup. */
+/** Fill the folder, genre and album lists (at startup and after new downloads). */
 async function loadFilters() {
   const [folders, genres, albums] = await Promise.all([api("/folders"), api("/genres"), api("/albums")]);
+  // Keep the current choices when the lists are refilled.
+  const chosen = [folderFilter.value, genreFilter.value, albumFilter.value];
 
   // Folders are indented by depth so the list reads like a tree.
   folderFilter.replaceChildren(option("", "All folders"), ...folders.map((f) =>
@@ -280,6 +284,8 @@ async function loadFilters() {
 
   albumFilter.replaceChildren(option("", "All albums"), option("(none)", "(no album)"),
     ...albums.map((a) => option(a.name, `${a.name} (${a.tracks})`)));
+
+  [folderFilter.value, genreFilter.value, albumFilter.value] = chosen;
 }
 
 async function loadTracks() {
@@ -505,7 +511,109 @@ searchBox.addEventListener("input", () => {
   searchTimer = setTimeout(loadTracks, 250);
 });
 
+// --- Add form ---------------------------------------------------------------
+
+const addForm = document.getElementById("add-form");
+const addButton = document.getElementById("add-button");
+const urlInput = document.getElementById("url");
+const addError = document.getElementById("add-error");
+
+addForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  addError.classList.add("hidden");
+  addButton.disabled = true;
+  try {
+    // One URL per line (any whitespace also separates URLs).
+    const urls = urlInput.value.split(/\s+/).filter(Boolean);
+    await api("/ingest", { method: "POST", body: JSON.stringify({ urls }) });
+    urlInput.value = "";
+    await refreshJobs();
+  } catch (error) {
+    addError.textContent = error.message;
+    addError.classList.remove("hidden");
+  } finally {
+    addButton.disabled = false;
+  }
+});
+
+// --- Jobs list and polling --------------------------------------------------
+
+const jobsBox = document.getElementById("jobs");
+const jobsCard = document.getElementById("jobs-card");
+
+// Ids of jobs we have already seen finish, so the library reloads only once each.
+const finishedJobIds = new Set();
+let firstJobsLoad = true;
+
+async function refreshJobs() {
+  const jobs = await api("/jobs");
+  jobsCard.classList.toggle("hidden", jobs.length === 0);
+  jobsBox.replaceChildren(...jobs.slice(0, 10).map(renderJob));
+
+  // Reload the library when a job newly finishes successfully.
+  let libraryChanged = false;
+  for (const job of jobs) {
+    if (job.status === "done" && !finishedJobIds.has(job.id)) {
+      finishedJobIds.add(job.id);
+      if (!firstJobsLoad) libraryChanged = true;
+    }
+  }
+  firstJobsLoad = false;
+  if (libraryChanged) {
+    await loadTracks();
+    loadFilters().catch((error) => console.error(error));  // new counts
+  }
+
+  return jobs;
+}
+
+function renderJob(job) {
+  const box = el("div", "job");
+  box.append(el("div", "url", job.url));
+
+  let label = job.stage;
+  if (job.status === "running") {
+    if (job.item_total) label += ` ${job.item_index || "?"}/${job.item_total}`;
+    if (job.stage === "Downloading") label += ` ${job.progress}%`;
+  }
+  if (job.status === "done") {
+    const parts = [`${job.track_ids.length} added`];
+    if (job.skipped.length) parts.push(`${job.skipped.length} skipped`);
+    if (job.problems.length) parts.push(`${job.problems.length} failed`);
+    label = `Done: ${parts.join(", ")}`;
+  } else if (job.status === "running" && job.track_ids.length) {
+    label += ` (${job.track_ids.length} added so far)`;
+  }
+  if (job.status === "failed") label = job.error || "Failed";
+  box.append(el("div", `state ${job.status}`, label));
+
+  // Details of items that were not saved (skipped or failed).
+  const notes = [...job.skipped, ...job.problems];
+  if (job.status !== "failed" && notes.length) box.append(el("div", "detail", notes.join("\n")));
+
+  if (job.status === "running") {
+    const bar = el("div", "bar");
+    const fill = el("div");
+    fill.style.width = `${job.progress}%`;
+    bar.append(fill);
+    box.append(bar);
+  }
+  return box;
+}
+
+/** Poll quickly while something is active, slowly otherwise. */
+async function pollLoop() {
+  let delay = 3000;
+  try {
+    const jobs = await refreshJobs();
+    const active = jobs.some((j) => j.status === "queued" || j.status === "running");
+    delay = active ? 1000 : 4000;
+  } catch (_) { /* transient error: try again later */ }
+  setTimeout(pollLoop, delay);
+}
+
 // --- Start ------------------------------------------------------------------
 buildColumnsPanel();
 loadFilters().catch((error) => console.error(error));
 loadTracks();
+pollLoop();

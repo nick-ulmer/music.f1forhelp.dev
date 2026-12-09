@@ -7,11 +7,10 @@ us progress callbacks and the metadata dict directly.
 One call handles a single track OR a whole playlist, because yt-dlp expands
 playlists by itself. For every finished item yt-dlp has already:
   1. extracted its info
-  2. run our "match filter", which can SKIP the item before any audio is
-     downloaded (used for the already-in-library check)
-  3. downloaded the best audio
-  4. converted it to the configured format with ffmpeg (FFmpegExtractAudio)
-  5. downloaded and converted the thumbnail to JPEG (used as cover art)
+  2. downloaded the best audio
+  3. converted it to the configured format with ffmpeg (FFmpegExtractAudio)
+  4. downloaded and converted the thumbnail to JPEG (used as cover art)
+There is no duplicate check: the same item can be added more than once.
 and then calls `on_item` so the rest of the app can tag, file and record it
 right away, before yt-dlp moves on to the next playlist item.
 
@@ -32,7 +31,7 @@ from urllib.parse import urlparse
 
 import yt_dlp
 from yt_dlp.postprocessor import PostProcessor
-from yt_dlp.utils import DownloadError
+from yt_dlp.utils import DownloadError, unsmuggle_url
 
 from app.services.errors import IngestError
 
@@ -70,7 +69,7 @@ class Progress:
 class DownloadReport:
     """What happened to the items that were NOT saved."""
 
-    # Items skipped on purpose, with the reason (for example "already in library").
+    # Items skipped on purpose, with the reason (none at the moment).
     skipped: list[str] = field(default_factory=list)
     # Items that failed, with the reason (video unavailable, could not be saved...).
     failed: list[str] = field(default_factory=list)
@@ -85,6 +84,11 @@ def validate_url(url: str) -> str:
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         raise IngestError("Enter a full URL starting with http:// or https://")
     return cleaned
+
+
+def plain_url(url: str) -> str:
+    """Remove the internal data yt-dlp sometimes attaches to a URL ("smuggling")."""
+    return unsmuggle_url(url)[0]
 
 
 def _clean_message(text: str) -> str:
@@ -116,32 +120,6 @@ class _ErrorCollector:
 
     def error(self, message: str) -> None:
         self.errors.append(_clean_message(message))
-
-
-def build_match_filter(
-    skipped: list[str],
-    duplicate_reason: Callable[[dict[str, Any]], Optional[str]],
-) -> Callable[..., Optional[str]]:
-    """
-    Create the function yt-dlp calls for each item before downloading it.
-
-    Returning a string tells yt-dlp to SKIP the item (the string is the reason);
-    returning None lets it proceed. The reason is also appended to `skipped`,
-    because yt-dlp itself just moves on without raising when an item is skipped.
-
-    yt-dlp calls the filter twice per item: once early with partial info
-    (`incomplete` is truthy) and once with the full info. We only act on full info.
-    """
-
-    def match_filter(info_dict: dict[str, Any], *, incomplete: Any = False) -> Optional[str]:
-        if incomplete:
-            return None
-        reason = duplicate_reason(info_dict)
-        if reason:
-            skipped.append(reason)
-        return reason
-
-    return match_filter
 
 
 class _ItemProcessor(PostProcessor):
@@ -190,7 +168,6 @@ def download_audio(
     url: str,
     workdir: Path,
     audio_format: str,
-    duplicate_reason: Callable[[dict[str, Any]], Optional[str]],
     on_item: Callable[[DownloadedItem], None],
     on_progress: Callable[[Progress], None],
     on_stage: Callable[[str], None],
@@ -198,8 +175,6 @@ def download_audio(
     """
     Download `url` (a single track or a playlist) into `workdir`.
 
-    duplicate_reason: given yt-dlp's info dict, returns a message if the item is
-                      already in the library (skip it), else None.
     on_item:          called once per finished item with the converted audio file.
                       It saves the item; it may raise IngestError for an expected
                       failure, which is recorded without stopping a playlist.
@@ -252,16 +227,14 @@ def download_audio(
         # One unavailable video must not stop the rest of a playlist. The error is
         # still reported (to `collector`) instead of being lost.
         "ignoreerrors": True,
-        "match_filter": build_match_filter(skipped, duplicate_reason),
         "progress_hooks": [progress_hook],
         "postprocessor_hooks": [postprocessor_hook],
         "postprocessors": [
             # Convert the thumbnail (often WebP) to JPEG before the download.
             {"key": "FFmpegThumbnailsConvertor", "format": "jpg", "when": "before_dl"},
             extract_audio,
-            # Let yt-dlp embed its own basic tags; we overwrite them for MP3.
-            {"key": "FFmpegMetadata", "add_metadata": True, "add_chapters": False,
-             "add_infojson": False},
+            # No FFmpegMetadata step: yt-dlp's own tags (description, purl...)
+            # are not wanted. The server writes the tags from library.db.
         ],
     }
 

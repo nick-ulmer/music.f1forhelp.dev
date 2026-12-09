@@ -4,13 +4,12 @@ routes package - the single place where every endpoint is assembled.
 Layout
 ------
     pages.py      HTML page + login/logout + /health                (browser side)
+    ingest.py     POST /ingest, GET /jobs, GET /jobs/{id}
     tracks.py     GET /tracks, GET /tracks/{song_id}
     library.py    GET /folders, GET /genres, GET /albums
     downloads.py  GET /tracks/{song_id}/download, GET /downloads/zip,
                   GET /database, GET /database.csv
     deps.py       small shared helpers (settings lookup, "track or 404")
-
-Intake (adding tracks) is switched off until it is rebuilt for the new library.
 
 How they are combined
 ---------------------
@@ -29,10 +28,11 @@ To add a new group of endpoints: create a file here with its own
 from fastapi import APIRouter, Depends
 
 from app.auth import require_auth
-from app.routes import downloads, library, pages, tracks
+from app.routes import downloads, ingest, library, pages, tracks
 
 # Every endpoint in this router requires a login cookie or a bearer token.
 api_router = APIRouter(dependencies=[Depends(require_auth)])
+api_router.include_router(ingest.router)
 api_router.include_router(tracks.router)
 api_router.include_router(library.router)
 api_router.include_router(downloads.router)

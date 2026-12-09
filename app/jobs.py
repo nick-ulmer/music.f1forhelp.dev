@@ -53,9 +53,9 @@ class Job:
     item_total: Optional[int] = None
     # Set when status == "failed"; safe to show to the user.
     error: Optional[str] = None
-    # Ids of the rows added to the tracks table (several for a playlist).
-    track_ids: list[int] = field(default_factory=list)
-    # Items not saved: skipped on purpose (already in library) and failed ones,
+    # Song IDs of the tracks added to _INTAKE (several for a playlist).
+    track_ids: list[str] = field(default_factory=list)
+    # Items not saved: skipped on purpose and failed ones,
     # each as a readable message. Also filled when the job as a whole succeeded.
     skipped: list[str] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)

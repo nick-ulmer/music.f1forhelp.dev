@@ -380,7 +380,9 @@ const filtersPanel = document.getElementById("filters");
 const filtersButton = document.getElementById("filters-button");
 const filtersCount = document.getElementById("filters-count");
 const intakeChip = document.getElementById("intake-chip");
-const FILTERS_KEY = "music-filters-v1";
+// v2: the folder default changed to "All except _ARCHIVE"; the new key makes
+// every browser start once from that default.
+const FILTERS_KEY = "music-filters-v2";
 const NO_ARCHIVE = "(no-archive)";
 
 /** The current search and filters as URL query parameters (empty ones left out). */
@@ -413,7 +415,9 @@ function setSelect(select, value) {
 }
 
 function refreshFilterUi() {
-  const active = [folderFilter, statusFilter, genreFilter, albumFilter].filter((s) => s.value).length
+  // Defaults (folder "All except _ARCHIVE", sort by path) are not counted.
+  const active = [statusFilter, genreFilter, albumFilter].filter((s) => s.value).length
+    + (folderFilter.value !== NO_ARCHIVE ? 1 : 0)
     + (sortFilter.value !== "path" ? 1 : 0);
   filtersCount.textContent = String(active);
   filtersCount.classList.toggle("hidden", active === 0);
@@ -438,7 +442,8 @@ intakeChip.addEventListener("click", () => {
 
 document.getElementById("filters-reset").addEventListener("click", () => {
   searchBox.value = "";
-  for (const select of [folderFilter, statusFilter, genreFilter, albumFilter]) select.value = "";
+  for (const select of [statusFilter, genreFilter, albumFilter]) select.value = "";
+  folderFilter.value = NO_ARCHIVE;
   sortFilter.value = "path";
   onFiltersChanged();
   logEvent("Filters reset");
@@ -477,9 +482,14 @@ async function loadFilters(restore = null) {
     ? [restore.folder, restore.genre, restore.album]
     : [folderFilter.value, genreFilter.value, albumFilter.value];
 
-  // Folders are indented by depth so the list reads like a tree.
-  folderFilter.replaceChildren(option("", "All folders"), option(NO_ARCHIVE, "All except _ARCHIVE"),
-    ...folders.map((f) => option(f.path, `${"   ".repeat(f.depth)}${f.label} (${f.total})`)));
+  // "All except _ARCHIVE" is the default and comes first. The special folders
+  // (_INTAKE, _ARCHIVE and its subfolders: paths starting with "_") come next,
+  // then the library folders, indented by depth so the list reads like a tree.
+  const special = folders.filter((f) => f.path.startsWith("_"));
+  const regular = folders.filter((f) => !f.path.startsWith("_"));
+  const folderOption = (f) => option(f.path, `${"\u00a0\u00a0\u00a0".repeat(f.depth)}${f.label} (${f.total})`);
+  folderFilter.replaceChildren(option(NO_ARCHIVE, "All except _ARCHIVE"), option("", "All folders"),
+    ...special.map(folderOption), ...regular.map(folderOption));
 
   genreFilter.replaceChildren(option("", "All genres"), option("(none)", "(no genre)"),
     ...genres.map((g) => option(g.name, `${g.name} (${g.tracks})`)));
@@ -487,7 +497,8 @@ async function loadFilters(restore = null) {
   albumFilter.replaceChildren(option("", "All albums"), option("(none)", "(no album)"),
     ...albums.map((a) => option(a.name, `${a.name} (${a.tracks})`)));
 
-  setSelect(folderFilter, chosen[0]);
+  // No remembered choice yet: the default, "All except _ARCHIVE".
+  setSelect(folderFilter, chosen[0] == null ? NO_ARCHIVE : chosen[0]);
   setSelect(genreFilter, chosen[1]);
   setSelect(albumFilter, chosen[2]);
 
@@ -1070,8 +1081,11 @@ function folderChoices(current) {
   const extra = [INTAKE, ARCHIVE_TARGET, current].filter((p) => p && !paths.has(p));
   // Full paths: a closed list shows only the chosen entry, and several
   // folders share a name (_Misc).
-  return [...list.map((f) => f.path), ...extra]
-    .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
+  // _INTAKE and _ARCHIVE/_Misc (any path starting with "_") at the top.
+  const byName = (a, b) => a.localeCompare(b, undefined, { sensitivity: "base" });
+  const all = [...new Set([...list.map((f) => f.path), ...extra])];  // no repeats
+  return [...all.filter((p) => p.startsWith("_")).sort(byName),
+          ...all.filter((p) => !p.startsWith("_")).sort(byName)];
 }
 
 function fillSelect(select, items, current) {

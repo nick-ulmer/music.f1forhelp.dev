@@ -83,7 +83,7 @@ Background mode: `docker compose up -d --build`, logs: `docker compose logs -f`.
   fold under "N finished". The Downloads ⋮ has Clear finished, Show/Hide
   finished and Cancel all.
 * **Library toolbar** (stays at the top while scrolling): search, **Filters**
-  (folder, including "All except _ARCHIVE"; status; genre; album; sort: folder
+  (folder: "All except _ARCHIVE" is the default, then _INTAKE and _ARCHIVE folders, then the library; status; genre; album; sort: folder
   and file name, recently added, recently changed, title, artist, album,
   folder then title, longest first; Reset filters), ⋮ (Download shown as zip,
   Database .db/.csv, Reset filters), the **Intake** button (shows only

@@ -19,31 +19,28 @@
       </div>
     </header>
 
-    <!-- Add a track ---------------------------------------------------- -->
-    <section class="card">
-      <h2>Add tracks</h2>
-      <form id="add-form" class="stack">
-        <textarea id="url" rows="3" required
-          placeholder="Paste one or more URLs, one per line. Playlist links add every track in the playlist."></textarea>
-        <div><button id="add-button" type="submit">Add</button></div>
-      </form>
-      <p id="add-error" class="error hidden"></p>
-    </section>
-
-    <!-- Recent downloads ----------------------------------------------- -->
-    <section class="card hidden" id="jobs-card">
-      <h2>Downloads</h2>
-      <div id="jobs"></div>
-    </section>
-
     <!-- Library -------------------------------------------------------- -->
     <section class="card">
       <h2>Library <span id="count" class="muted"></span></h2>
       <div class="table-tools">
-        <input id="search" type="search" placeholder="Search title, artist or album">
-        <a class="button secondary" href="/downloads/zip">Download all (zip)</a>
+        <input id="search" type="search" placeholder="Search title, artist, album, folder or ID">
+        <a class="button secondary" id="zip-link" href="/downloads/zip">Download shown (zip)</a>
         <a class="button secondary" href="/database">Database (.db)</a>
         <a class="button secondary" href="/database.csv">Database (.csv)</a>
+      </div>
+      <!-- Filters. Every list is filled by app.js from the database. -->
+      <div class="filters">
+        <select id="filter-folder" aria-label="Folder"><option value="">All folders</option></select>
+        <select id="filter-status" aria-label="Status">
+          <option value="">All except deleted</option>
+          <option value="active">Active</option>
+          <option value="intake">Intake</option>
+          <option value="archived">Archived</option>
+          <option value="deleted">Deleted</option>
+          <option value="all">Everything</option>
+        </select>
+        <select id="filter-genre" aria-label="Genre"><option value="">All genres</option></select>
+        <select id="filter-album" aria-label="Album"><option value="">All albums</option></select>
       </div>
       <div class="table-wrap">
         <table>
@@ -53,7 +50,7 @@
           <tbody id="tracks"></tbody>
         </table>
       </div>
-      <p id="empty" class="muted hidden">No tracks yet. Paste a URL above to add tracks.</p>
+      <p id="empty" class="muted hidden">No tracks match.</p>
     </section>
 
   </div>

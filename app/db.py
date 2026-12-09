@@ -1,19 +1,18 @@
 """
-db.py - SQLite access for the track library.
+db.py - SQLite access to the library database (library.db).
 
 Design notes
 ------------
+* library.db sits at the base of the library folder and is the source of
+  truth. Tags, file locations and playlist files are written FROM it.
+* The server never creates or rebuilds the database. At startup it checks that
+  library.db exists and has the schema version this code was written for
+  (PRAGMA user_version), and refuses to start otherwise. That way a wrong
+  LIBRARY_DIR can never produce an empty new library by accident.
 * Plain `sqlite3` from the standard library, no ORM. Every query is visible SQL.
-* One short-lived connection per operation (`with connect(path) as conn`). That
-  is simple and thread-safe: the web request threads and the background download
-  worker never share a connection object.
-* WAL journal mode lets the web page read the track list while the worker is
-  writing a new track.
-* The schema version is stored in SQLite's built-in `PRAGMA user_version`.
-  To change the schema later, add a migration step to `MIGRATIONS` and bump the
-  list; `init_db` applies any step the database has not seen yet.
-* The embedded tags in the audio files remain the source of truth for what
-  players display. This table is an index that can be rebuilt by rescanning.
+* One short-lived connection per operation (`with connect(path) as conn`).
+* The journal mode is left as it is in the file (the default rollback journal).
+  WAL needs shared memory, which is unreliable on Docker Desktop bind mounts.
 """
 
 from __future__ import annotations
@@ -24,42 +23,15 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator, Optional
 
-# ---------------------------------------------------------------------------
-# Schema and migrations
-# ---------------------------------------------------------------------------
-# MIGRATIONS[i] upgrades a database from version i to version i+1.
-MIGRATIONS: list[str] = [
-    # --- version 0 -> 1: the first (and so far only) table ------------------
-    """
-    CREATE TABLE tracks (
-        id               INTEGER PRIMARY KEY AUTOINCREMENT,
-        -- Path of the audio file relative to the music folder, always with
-        -- forward slashes, e.g. "Some Artist/Some Title.mp3".
-        file_path        TEXT    NOT NULL UNIQUE,
-        title            TEXT    NOT NULL,
-        artist           TEXT    NOT NULL,
-        album            TEXT,
-        duration_seconds INTEGER,
-        format           TEXT    NOT NULL,   -- file extension without the dot
-        size_bytes       INTEGER NOT NULL,
-        sha256           TEXT    NOT NULL,   -- hash of the final file bytes
-        source_url       TEXT,               -- the URL the user pasted
-        source_site      TEXT,               -- yt-dlp extractor name, e.g. "Youtube"
-        source_id        TEXT,               -- the site's own id for the item
-        added_at         TEXT    NOT NULL    -- ISO 8601 UTC timestamp
-    );
+# The schema version (PRAGMA user_version) this code expects.
+SCHEMA_VERSION = 2
 
-    -- The same item from the same site cannot be added twice. This is what
-    -- powers the "already in library" duplicate check.
-    CREATE UNIQUE INDEX idx_tracks_source
-        ON tracks (source_site, source_id)
-        WHERE source_id IS NOT NULL;
+# Track statuses (tracks.status).
+STATUSES = ("intake", "active", "archived", "deleted")
 
-    CREATE INDEX idx_tracks_artist_title ON tracks (artist, title);
-    """,
-]
 
-SCHEMA_VERSION = len(MIGRATIONS)
+class DatabaseError(RuntimeError):
+    """Raised at startup when library.db is missing or has the wrong version."""
 
 
 @contextmanager
@@ -71,8 +43,10 @@ def connect(db_path: Path) -> Iterator[sqlite3.Connection]:
     """
     conn = sqlite3.connect(db_path, timeout=30)
     conn.row_factory = sqlite3.Row
-    # Wait up to 30s instead of failing instantly if another writer is active.
+    # Wait up to 30s instead of failing instantly if another writer is active
+    # (for example DB Browser with unsaved changes).
     conn.execute("PRAGMA busy_timeout = 30000")
+    conn.execute("PRAGMA foreign_keys = ON")
     try:
         yield conn
         conn.commit()
@@ -83,22 +57,21 @@ def connect(db_path: Path) -> Iterator[sqlite3.Connection]:
         conn.close()
 
 
-def init_db(db_path: Path) -> None:
-    """Create the database file and apply any migrations it has not had yet."""
-    db_path.parent.mkdir(parents=True, exist_ok=True)
+def check_db(db_path: Path) -> None:
+    """Make sure library.db exists and has the expected schema version."""
+    if not db_path.is_file():
+        raise DatabaseError(
+            f"{db_path} not found. Put library.db at the base of the library folder "
+            "and check LIBRARY_DIR in .env."
+        )
     with connect(db_path) as conn:
-        # WAL mode is stored in the database file, so setting it once is enough.
-        conn.execute("PRAGMA journal_mode = WAL")
-        current = conn.execute("PRAGMA user_version").fetchone()[0]
-        for version in range(current, SCHEMA_VERSION):
-            conn.executescript(MIGRATIONS[version])
-            # PRAGMA does not accept bound parameters, so format the int in.
-            conn.execute(f"PRAGMA user_version = {version + 1}")
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+    if version != SCHEMA_VERSION:
+        raise DatabaseError(
+            f"{db_path} has schema version {version}; this server needs version {SCHEMA_VERSION}."
+        )
 
 
-# ---------------------------------------------------------------------------
-# Track queries
-# ---------------------------------------------------------------------------
 def now_utc_iso() -> str:
     """Current time as an ISO 8601 UTC string, e.g. 2026-12-02T16:30:00+00:00."""
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -108,52 +81,21 @@ def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
     return {key: row[key] for key in row.keys()}
 
 
-def insert_track(db_path: Path, **fields: Any) -> int:
-    """
-    Insert one track and return its new id.
+# ---------------------------------------------------------------------------
+# Tracks
+# ---------------------------------------------------------------------------
+# A track is a row of v_tracks: the tracks table plus filename, path,
+# albumartist, top_folder, folder_sync and comment_tag.
 
-    `fields` must use the column names of the tracks table. `added_at` is filled
-    in automatically when not supplied.
-    """
-    fields.setdefault("added_at", now_utc_iso())
-    columns = ", ".join(fields)
-    placeholders = ", ".join("?" for _ in fields)
-    with connect(db_path) as conn:
-        cursor = conn.execute(
-            f"INSERT INTO tracks ({columns}) VALUES ({placeholders})",
-            list(fields.values()),
-        )
-        return int(cursor.lastrowid)
-
-
-def get_track(db_path: Path, track_id: int) -> Optional[dict[str, Any]]:
-    """Return one track as a dict, or None if the id does not exist."""
-    with connect(db_path) as conn:
-        row = conn.execute("SELECT * FROM tracks WHERE id = ?", (track_id,)).fetchone()
-    return _row_to_dict(row) if row else None
-
-
-def find_by_source(db_path: Path, source_site: str, source_id: str) -> Optional[dict[str, Any]]:
-    """Find a track by the site + id it was downloaded from (duplicate check)."""
-    with connect(db_path) as conn:
-        row = conn.execute(
-            "SELECT * FROM tracks WHERE source_site = ? AND source_id = ?",
-            (source_site, source_id),
-        ).fetchone()
-    return _row_to_dict(row) if row else None
-
-
-def list_tracks(
-    db_path: Path,
-    search: Optional[str] = None,
-    ids: Optional[list[int]] = None,
-) -> list[dict[str, Any]]:
-    """
-    List tracks, newest first.
-
-    search: optional text; matches against title, artist and album.
-    ids:    optional list of track ids to restrict the result to.
-    """
+def _track_filters(
+    search: Optional[str],
+    folder: Optional[str],
+    status: Optional[str],
+    genre: Optional[str],
+    album: Optional[str],
+    ids: Optional[list[str]],
+) -> tuple[list[str], list[Any]]:
+    """Build the WHERE clauses shared by list_tracks and the zip download."""
     where: list[str] = []
     params: list[Any] = []
 
@@ -161,53 +103,137 @@ def list_tracks(
         # Escape LIKE wildcards in the user's text so "100%" searches literally.
         escaped = search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         pattern = f"%{escaped}%"
-        where.append(
-            "(title LIKE ? ESCAPE '\\' OR artist LIKE ? ESCAPE '\\' OR album LIKE ? ESCAPE '\\')"
-        )
-        params.extend([pattern, pattern, pattern])
+        fields = ("title", "artist", "album", "folder", "song_id")
+        where.append("(" + " OR ".join(f"{f} LIKE ? ESCAPE '\\'" for f in fields) + ")")
+        params.extend([pattern] * len(fields))
+
+    if folder:
+        # The folder itself and everything below it.
+        where.append("(folder = ? OR substr(folder, 1, ?) = ?)")
+        params.extend([folder, len(folder) + 1, folder + "/"])
+
+    if status == "all":
+        pass
+    elif status:
+        where.append("status = ?")
+        params.append(status)
+    else:
+        where.append("status <> 'deleted'")  # default: everything still on disk
+
+    if genre == "(none)":
+        where.append("genre IS NULL")
+    elif genre:
+        where.append("genre = ?")
+        params.append(genre)
+
+    if album == "(none)":
+        where.append("album IS NULL")
+    elif album:
+        where.append("album = ?")
+        params.append(album)
 
     if ids is not None:
         if not ids:
-            return []
-        where.append(f"id IN ({', '.join('?' for _ in ids)})")
-        params.extend(ids)
+            where.append("0")
+        else:
+            where.append(f"song_id IN ({', '.join('?' for _ in ids)})")
+            params.extend(ids)
 
-    sql = "SELECT * FROM tracks"
+    return where, params
+
+
+def list_tracks(
+    db_path: Path,
+    search: Optional[str] = None,
+    folder: Optional[str] = None,
+    status: Optional[str] = None,
+    genre: Optional[str] = None,
+    album: Optional[str] = None,
+    ids: Optional[list[str]] = None,
+) -> list[dict[str, Any]]:
+    """
+    List tracks from v_tracks, sorted by path.
+
+    search: text matched against title, artist, album, folder and song ID
+    folder: a folder path; includes its subfolders
+    status: one of STATUSES, "all", or None (= everything except deleted)
+    genre / album: exact name, or "(none)" for tracks without one
+    ids:    restrict to these song IDs
+    """
+    where, params = _track_filters(search, folder, status, genre, album, ids)
+    sql = "SELECT * FROM v_tracks"
     if where:
         sql += " WHERE " + " AND ".join(where)
-    sql += " ORDER BY added_at DESC, id DESC"
-
+    sql += " ORDER BY path COLLATE NOCASE"
     with connect(db_path) as conn:
         rows = conn.execute(sql, params).fetchall()
     return [_row_to_dict(row) for row in rows]
 
 
-def delete_track(db_path: Path, track_id: int) -> bool:
-    """Delete the database row. Returns True if a row existed."""
+def get_track(db_path: Path, song_id: str) -> Optional[dict[str, Any]]:
+    """Return one track (from v_tracks) as a dict, or None."""
     with connect(db_path) as conn:
-        cursor = conn.execute("DELETE FROM tracks WHERE id = ?", (track_id,))
-        return cursor.rowcount > 0
+        row = conn.execute("SELECT * FROM v_tracks WHERE song_id = ?", (song_id,)).fetchone()
+    return _row_to_dict(row) if row else None
 
 
+# ---------------------------------------------------------------------------
+# Folders, genres, albums (for the filters and, later, the editor)
+# ---------------------------------------------------------------------------
+def list_folders(db_path: Path) -> list[dict[str, Any]]:
+    """
+    Every folder with its settings and track counts (tracks not deleted).
+    direct = tracks in the folder itself, total = including subfolders.
+    """
+    sql = """
+        SELECT f.*,
+               (SELECT COUNT(*) FROM tracks t
+                 WHERE t.status <> 'deleted' AND t.folder = f.path) AS direct,
+               (SELECT COUNT(*) FROM tracks t
+                 WHERE t.status <> 'deleted'
+                   AND (t.folder = f.path
+                        OR substr(t.folder, 1, length(f.path) + 1) = f.path || '/')) AS total
+        FROM folders f
+        ORDER BY f.path COLLATE NOCASE
+    """
+    with connect(db_path) as conn:
+        return [_row_to_dict(r) for r in conn.execute(sql).fetchall()]
+
+
+def list_genres(db_path: Path) -> list[dict[str, Any]]:
+    """Every genre with its track count (tracks not deleted)."""
+    sql = """
+        SELECT g.*, (SELECT COUNT(*) FROM tracks t
+                      WHERE t.status <> 'deleted' AND t.genre = g.name) AS tracks
+        FROM genres g ORDER BY g.name
+    """
+    with connect(db_path) as conn:
+        return [_row_to_dict(r) for r in conn.execute(sql).fetchall()]
+
+
+def list_albums(db_path: Path) -> list[dict[str, Any]]:
+    """Every album with its track count (tracks not deleted)."""
+    sql = """
+        SELECT a.*, (SELECT COUNT(*) FROM tracks t
+                      WHERE t.status <> 'deleted' AND t.album = a.name) AS tracks
+        FROM albums a ORDER BY a.name COLLATE NOCASE
+    """
+    with connect(db_path) as conn:
+        return [_row_to_dict(r) for r in conn.execute(sql).fetchall()]
+
+
+# ---------------------------------------------------------------------------
+# Whole-database export
+# ---------------------------------------------------------------------------
 def backup_to(db_path: Path, destination: Path) -> None:
     """
-    Write a consistent copy of the database to `destination`.
-
-    The live database runs in WAL mode, so copying the file directly while the
-    server is running could miss recent changes. SQLite's backup API takes a
-    proper snapshot instead, without stopping the server.
+    Write a consistent copy of the database to `destination`, using SQLite's
+    backup API, without stopping the server.
     """
-    source = sqlite3.connect(db_path)
+    source = sqlite3.connect(db_path, timeout=30)
     target = sqlite3.connect(destination)
     try:
         source.backup(target)
     finally:
         target.close()
         source.close()
-
-
-# Every column of the tracks table, in order (used for the CSV export header).
-TRACK_COLUMNS = [
-    "id", "file_path", "title", "artist", "album", "duration_seconds", "format",
-    "size_bytes", "sha256", "source_url", "source_site", "source_id", "added_at",
-]

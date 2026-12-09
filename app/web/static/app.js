@@ -2,10 +2,11 @@
    app.js - behaviour of the main page. Plain JavaScript, no build step.
 
    What it does:
-   - submits the URL list (single tracks or playlists) to POST /ingest
-   - polls GET /jobs to show download progress
-   - loads GET /tracks into the library table (search + choose which columns to show)
-   - handles per-track download and delete
+   - loads the filter lists (GET /folders, /genres, /albums)
+   - loads GET /tracks into the library table (search, filters, choose columns)
+   - per-track play and download, zip of the tracks shown
+
+   Read-only for now: adding, editing and deleting tracks come later.
 
    Security note: every piece of text that came from the server (titles,
    artists, URLs, error messages) is inserted with textContent, never
@@ -46,17 +47,25 @@ function el(tag, className, text) {
 
 function formatDuration(seconds) {
   if (seconds == null) return "";
-  const m = Math.floor(seconds / 60);
-  const s = String(seconds % 60).padStart(2, "0");
+  const whole = Math.round(seconds);
+  const m = Math.floor(whole / 60);
+  const s = String(whole % 60).padStart(2, "0");
   return `${m}:${s}`;
 }
 
 function formatSize(bytes) {
+  if (bytes == null) return "";
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 function formatDate(iso) {
+  if (!iso) return "";
   return new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+}
+
+/** "Artist - Title", or just the title when there is no artist. */
+function trackLabel(track) {
+  return track.artist ? `${track.artist} - ${track.title}` : (track.title || track.filename);
 }
 
 // --- Library table ----------------------------------------------------------
@@ -71,23 +80,33 @@ const searchBox = document.getElementById("search");
  * values (paths, URLs) break across lines, and `show` is the default visibility.
  */
 const COLUMNS = [
-  { key: "title",            label: "Title",    show: true,  css: "title" },
-  { key: "artist",           label: "Artist",   show: true },
-  { key: "album",            label: "Album",    show: false },
-  { key: "duration_seconds", label: "Length",   show: true,  format: formatDuration },
-  { key: "format",           label: "Format",   show: true,  format: (v) => (v || "").toUpperCase() },
-  { key: "size_bytes",       label: "Size",     show: true,  format: formatSize },
-  { key: "added_at",         label: "Added",    show: true,  format: formatDate, css: "muted" },
-  { key: "id",               label: "ID",       show: false },
-  { key: "file_path",        label: "File path", show: false, css: "wrap" },
-  { key: "source_site",      label: "Source site", show: false },
-  { key: "source_id",        label: "Source ID", show: false },
-  { key: "source_url",       label: "Source URL", show: false, css: "wrap" },
-  { key: "sha256",           label: "SHA-256",  show: false, css: "wrap" },
+  { key: "title",        label: "Title",        show: true,  css: "title" },
+  { key: "artist",       label: "Artist",       show: true },
+  { key: "album",        label: "Album",        show: true },
+  { key: "genre",        label: "Genre",        show: true },
+  { key: "year",         label: "Year",         show: true },
+  { key: "folder",       label: "Folder",       show: true,  css: "wrap" },
+  { key: "duration_s",   label: "Length",       show: true,  format: formatDuration },
+  { key: "status",       label: "Status",       show: false },
+  { key: "song_id",      label: "ID",           show: true,  css: "muted" },
+  { key: "track",        label: "#",            show: false },
+  { key: "disc",         label: "Disc",         show: false },
+  { key: "albumartist",  label: "Album artist", show: false },
+  { key: "extension",    label: "Format",       show: false, format: (v) => (v || "").toUpperCase() },
+  { key: "bitrate_kbps", label: "Bitrate",      show: false, format: (v) => (v == null ? "" : `${v} kbps`) },
+  { key: "size_bytes",   label: "Size",         show: false, format: formatSize },
+  { key: "filename",     label: "File name",    show: false, css: "wrap" },
+  { key: "path",         label: "Path",         show: false, css: "wrap" },
+  { key: "source_url",   label: "Source URL",   show: false, css: "wrap" },
+  { key: "comment",      label: "Comment",      show: false, css: "wrap" },
+  { key: "notes",        label: "Notes",        show: false, css: "wrap" },
+  { key: "sha256",       label: "SHA-256",      show: false, css: "wrap" },
+  { key: "added_at",     label: "Added",        show: false, format: formatDate, css: "muted" },
+  { key: "updated_at",   label: "Updated",      show: false, format: formatDate, css: "muted" },
 ];
 
 // Which columns are visible. Remembered in this browser (optional convenience).
-const STORAGE_KEY = "music-visible-columns";
+const STORAGE_KEY = "music-visible-columns-v2";
 let visibleColumns = new Set(COLUMNS.filter((c) => c.show).map((c) => c.key));
 try {
   const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
@@ -222,12 +241,59 @@ function makeColumnsButton() {
   return button;
 }
 
-async function loadTracks() {
+// --- Filters ----------------------------------------------------------------
+
+const folderFilter = document.getElementById("filter-folder");
+const statusFilter = document.getElementById("filter-status");
+const genreFilter = document.getElementById("filter-genre");
+const albumFilter = document.getElementById("filter-album");
+const zipLink = document.getElementById("zip-link");
+
+/** The current search and filters as URL query parameters (empty ones left out). */
+function filterParams() {
+  const params = new URLSearchParams();
   const query = searchBox.value.trim();
-  currentTracks = await api("/tracks" + (query ? `?q=${encodeURIComponent(query)}` : ""));
+  if (query) params.set("q", query);
+  if (folderFilter.value) params.set("folder", folderFilter.value);
+  if (statusFilter.value) params.set("status", statusFilter.value);
+  if (genreFilter.value) params.set("genre", genreFilter.value);
+  if (albumFilter.value) params.set("album", albumFilter.value);
+  return params;
+}
+
+function option(value, text) {
+  const node = el("option", "", text);
+  node.value = value;
+  return node;
+}
+
+/** Fill the folder, genre and album lists. Called once at startup. */
+async function loadFilters() {
+  const [folders, genres, albums] = await Promise.all([api("/folders"), api("/genres"), api("/albums")]);
+
+  // Folders are indented by depth so the list reads like a tree.
+  folderFilter.replaceChildren(option("", "All folders"), ...folders.map((f) =>
+    option(f.path, `${"\u00a0\u00a0\u00a0".repeat(f.depth)}${f.label} (${f.total})`)));
+
+  genreFilter.replaceChildren(option("", "All genres"), option("(none)", "(no genre)"),
+    ...genres.map((g) => option(g.name, `${g.name} (${g.tracks})`)));
+
+  albumFilter.replaceChildren(option("", "All albums"), option("(none)", "(no album)"),
+    ...albums.map((a) => option(a.name, `${a.name} (${a.tracks})`)));
+}
+
+async function loadTracks() {
+  const params = filterParams();
+  const query = params.toString();
+  currentTracks = await api("/tracks" + (query ? `?${query}` : ""));
+  zipLink.href = "/downloads/zip" + (query ? `?${query}` : "");
   document.getElementById("count").textContent = `(${currentTracks.length})`;
   document.getElementById("empty").classList.toggle("hidden", currentTracks.length > 0);
   renderTable();
+}
+
+for (const select of [folderFilter, statusFilter, genreFilter, albumFilter]) {
+  select.addEventListener("change", loadTracks);
 }
 
 function renderTable() {
@@ -264,27 +330,14 @@ function renderTrackRow(track, columns) {
   const play = el("button", "button secondary small");
   play.type = "button";
   play.addEventListener("click", () => {
-    if (isPlaying(track.id)) stopPlayback(); else startTrack(track);
+    if (isPlaying(track.song_id)) stopPlayback(); else startTrack(track);
   });
-  rowPlayButtons.set(track.id, play);
+  rowPlayButtons.set(track.song_id, play);
 
   const download = el("a", "button secondary small", "Download");
-  download.href = `/tracks/${track.id}/download`;
+  download.href = `/tracks/${track.song_id}/download`;
 
-  const remove = el("button", "danger small", "Delete");
-  remove.type = "button";
-  remove.addEventListener("click", async () => {
-    if (!confirm(`Delete "${track.artist} - ${track.title}"? This removes the file.`)) return;
-    try {
-      await api(`/tracks/${track.id}`, { method: "DELETE" });
-      if (playingTrackId === track.id) closePlayer();  // its file is gone
-      await loadTracks();
-    } catch (error) {
-      alert(`Could not delete: ${error.message}`);
-    }
-  });
-
-  actions.append(play, download, remove);
+  actions.append(play, download);
   row.append(actions);
   return row;
 }
@@ -348,10 +401,10 @@ function refreshPlayerUi() {
 
 /** Load a track into the player and start it. */
 function startTrack(track) {
-  playingTrackId = track.id;
-  fallbackDuration = track.duration_seconds || 0;
+  playingTrackId = track.song_id;
+  fallbackDuration = track.duration_s || 0;
 
-  playerTitle.textContent = `${track.artist} - ${track.title}`;
+  playerTitle.textContent = trackLabel(track);
   playerMessage.classList.add("hidden");
   playerElapsed.textContent = "0:00";
   playerTotal.textContent = clockText(fallbackDuration);
@@ -363,7 +416,7 @@ function startTrack(track) {
   // underneath it.
   document.body.classList.add("player-open");
 
-  audio.src = `/tracks/${track.id}/download`;
+  audio.src = `/tracks/${track.song_id}/download`;
   // play() rejects when the browser cannot decode this format; the "error"
   // event below covers the same case, so both routes show the same message.
   audio.play().catch(() => showPlayerMessage());
@@ -452,105 +505,7 @@ searchBox.addEventListener("input", () => {
   searchTimer = setTimeout(loadTracks, 250);
 });
 
-// --- Add form ---------------------------------------------------------------
-
-const addForm = document.getElementById("add-form");
-const addButton = document.getElementById("add-button");
-const urlInput = document.getElementById("url");
-const addError = document.getElementById("add-error");
-
-addForm.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  addError.classList.add("hidden");
-  addButton.disabled = true;
-  try {
-    // One URL per line (any whitespace also separates URLs).
-    const urls = urlInput.value.split(/\s+/).filter(Boolean);
-    await api("/ingest", { method: "POST", body: JSON.stringify({ urls }) });
-    urlInput.value = "";
-    await refreshJobs();
-  } catch (error) {
-    addError.textContent = error.message;
-    addError.classList.remove("hidden");
-  } finally {
-    addButton.disabled = false;
-  }
-});
-
-// --- Jobs list and polling --------------------------------------------------
-
-const jobsBox = document.getElementById("jobs");
-const jobsCard = document.getElementById("jobs-card");
-
-// Ids of jobs we have already seen finish, so the library reloads only once each.
-const finishedJobIds = new Set();
-let firstJobsLoad = true;
-
-async function refreshJobs() {
-  const jobs = await api("/jobs");
-  jobsCard.classList.toggle("hidden", jobs.length === 0);
-  jobsBox.replaceChildren(...jobs.slice(0, 10).map(renderJob));
-
-  // Reload the library when a job newly finishes successfully.
-  let libraryChanged = false;
-  for (const job of jobs) {
-    if (job.status === "done" && !finishedJobIds.has(job.id)) {
-      finishedJobIds.add(job.id);
-      if (!firstJobsLoad) libraryChanged = true;
-    }
-  }
-  firstJobsLoad = false;
-  if (libraryChanged) await loadTracks();
-
-  return jobs;
-}
-
-function renderJob(job) {
-  const box = el("div", "job");
-  box.append(el("div", "url", job.url));
-
-  let label = job.stage;
-  if (job.status === "running") {
-    if (job.item_total) label += ` ${job.item_index || "?"}/${job.item_total}`;
-    if (job.stage === "Downloading") label += ` ${job.progress}%`;
-  }
-  if (job.status === "done") {
-    const parts = [`${job.track_ids.length} added`];
-    if (job.skipped.length) parts.push(`${job.skipped.length} skipped`);
-    if (job.problems.length) parts.push(`${job.problems.length} failed`);
-    label = `Done: ${parts.join(", ")}`;
-  } else if (job.status === "running" && job.track_ids.length) {
-    label += ` (${job.track_ids.length} added so far)`;
-  }
-  if (job.status === "failed") label = job.error || "Failed";
-  box.append(el("div", `state ${job.status}`, label));
-
-  // Details of items that were not saved (skipped or failed).
-  const notes = [...job.skipped, ...job.problems];
-  if (job.status !== "failed" && notes.length) box.append(el("div", "detail", notes.join("\n")));
-
-  if (job.status === "running") {
-    const bar = el("div", "bar");
-    const fill = el("div");
-    fill.style.width = `${job.progress}%`;
-    bar.append(fill);
-    box.append(bar);
-  }
-  return box;
-}
-
-/** Poll quickly while something is active, slowly otherwise. */
-async function pollLoop() {
-  let delay = 3000;
-  try {
-    const jobs = await refreshJobs();
-    const active = jobs.some((j) => j.status === "queued" || j.status === "running");
-    delay = active ? 1000 : 4000;
-  } catch (_) { /* transient error: try again later */ }
-  setTimeout(pollLoop, delay);
-}
-
 // --- Start ------------------------------------------------------------------
 buildColumnsPanel();
+loadFilters().catch((error) => console.error(error));
 loadTracks();
-pollLoop();

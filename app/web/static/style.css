@@ -41,7 +41,7 @@ body {
 }
 
 /* ---- Layout ------------------------------------------------------------- */
-.container { max-width: 980px; margin: 0 auto; padding: 24px 16px 64px; }
+.container { max-width: 1400px; margin: 0 auto; padding: 24px 16px 64px; }
 
 header.top {
   display: flex; align-items: center; justify-content: space-between;
@@ -117,6 +117,19 @@ textarea { font-family: inherit; resize: vertical; }
 /* ---- Track table -------------------------------------------------------- */
 .table-tools { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
 .table-tools input[type="search"] { flex: 1; min-width: 180px; }
+
+/* Filter row under the search box: folder, status, genre, album. */
+.filters { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
+.filters select {
+  flex: 1; min-width: 160px; max-width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+.filters select:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 .table-wrap { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; }

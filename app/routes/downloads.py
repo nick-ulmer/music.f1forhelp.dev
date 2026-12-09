@@ -1,13 +1,13 @@
 """
-downloads.py (routes) - getting audio files OUT of the server.
+downloads.py (routes) - getting files OUT of the server.
 
-GET /tracks/{id}/download    one audio file (supports HTTP Range for resuming)
-GET /downloads/zip?ids=1,2   a zip of chosen tracks, or everything if omitted
-GET /database                a consistent copy of the SQLite database file (.db)
-GET /database.csv            the whole tracks table as a CSV file
+GET /tracks/{song_id}/download   one audio file (supports HTTP Range for resuming)
+GET /downloads/zip               a zip of the tracks matching the filters (or ids)
+GET /database                    a consistent copy of library.db
+GET /database.csv                every track (v_tracks) as a CSV file
 
 These are separate from tracks.py because they return files, not JSON, and are
-what the future sync app will call most.
+what the sync app will call most.
 
 Authentication is applied by the central router in routes/__init__.py.
 """
@@ -19,6 +19,7 @@ import io
 import logging
 import mimetypes
 import os
+import re
 import tempfile
 from pathlib import Path
 from typing import Any, Optional
@@ -37,14 +38,16 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["downloads"])
 
+_SONG_ID = re.compile(r"^[0-9a-f]{4}$")
 
-@router.get("/tracks/{track_id}/download")
+
+@router.get("/tracks/{song_id}/download")
 def download_track(
     track: dict[str, Any] = Depends(get_track_or_404),
     settings: Settings = Depends(get_settings),
 ) -> FileResponse:
     """Download one audio file. Supports HTTP Range, so interrupted downloads can resume."""
-    path = library.resolve_library_file(settings.music_dir, track["file_path"])
+    path = library.resolve_library_file(settings.library_dir, track["path"])
     if path is None:
         raise HTTPException(status_code=404, detail="The file is missing on disk")
     media_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
@@ -55,24 +58,32 @@ def download_track(
 
 @router.get("/downloads/zip")
 def download_zip(
-    ids: Optional[str] = Query(None, description="Comma-separated track ids; omit for everything"),
+    ids: Optional[str] = Query(None, description="Comma-separated song IDs, e.g. 0001,05cd"),
+    q: Optional[str] = Query(None, max_length=200, description="Same search as GET /tracks"),
+    folder: Optional[str] = Query(None, description="Folder path; includes subfolders"),
+    status: Optional[str] = Query(None, pattern=r"^(intake|active|archived|deleted|all)$"),
+    genre: Optional[str] = Query(None),
+    album: Optional[str] = Query(None),
     settings: Settings = Depends(get_settings),
 ) -> StreamingResponse:
-    """Stream a zip of the chosen tracks (or the whole library) with folders preserved."""
-    selected: Optional[list[int]] = None
+    """
+    Stream a zip with folders preserved. Takes the same filters as GET /tracks;
+    with no filters it is the whole library except deleted tracks.
+    """
+    selected: Optional[list[str]] = None
     if ids:
-        try:
-            selected = [int(part) for part in ids.split(",") if part.strip()]
-        except ValueError:
-            raise HTTPException(status_code=400, detail="ids must be comma-separated integers")
+        selected = [part.strip() for part in ids.split(",") if part.strip()]
+        if not all(_SONG_ID.match(s) for s in selected):
+            raise HTTPException(status_code=400, detail="ids must be comma-separated 4-digit hex song IDs")
 
     files = []
-    for track in db.list_tracks(settings.db_path, ids=selected):
-        path = library.resolve_library_file(settings.music_dir, track["file_path"])
+    for track in db.list_tracks(settings.db_path, search=q, folder=folder, status=status,
+                                genre=genre, album=album, ids=selected):
+        path = library.resolve_library_file(settings.library_dir, track["path"])
         if path is None:
-            logger.warning("Skipping track %s in zip: file missing on disk", track["id"])
+            logger.warning("Skipping track %s in zip: file missing on disk", track["song_id"])
             continue
-        files.append((path, track["file_path"]))
+        files.append((path, track["path"]))
 
     if not files:
         raise HTTPException(status_code=404, detail="No downloadable tracks")
@@ -87,14 +98,12 @@ def download_zip(
 @router.get("/database")
 def download_database(settings: Settings = Depends(get_settings)) -> FileResponse:
     """
-    Download a snapshot of the SQLite database as library.db.
+    Download a snapshot of library.db.
 
-    The snapshot is written to a temporary file next to the real database and
+    The snapshot is written to a temporary file outside the library folder and
     deleted as soon as the download finishes.
     """
-    descriptor, temp_name = tempfile.mkstemp(
-        prefix="export-", suffix=".sqlite3", dir=settings.db_dir
-    )
+    descriptor, temp_name = tempfile.mkstemp(prefix="library-export-", suffix=".db")
     os.close(descriptor)
     try:
         db.backup_to(settings.db_path, Path(temp_name))
@@ -112,18 +121,17 @@ def download_database(settings: Settings = Depends(get_settings)) -> FileRespons
 @router.get("/database.csv")
 def download_database_csv(settings: Settings = Depends(get_settings)) -> StreamingResponse:
     """
-    Download the whole tracks table as CSV (one row per track, every column).
-
-    The file starts with a byte-order mark so Excel opens non-English titles
-    correctly.
+    Every track (deleted ones included) as CSV, one row per track, with the
+    computed columns of v_tracks. Starts with a byte-order mark so Excel opens
+    non-English titles correctly.
     """
-    tracks = db.list_tracks(settings.db_path)
-    columns = list(tracks[0].keys()) if tracks else db.TRACK_COLUMNS
+    tracks = db.list_tracks(settings.db_path, status="all")
+    columns = list(tracks[0].keys()) if tracks else ["song_id"]
 
     def generate():
         buffer = io.StringIO()
         writer = csv.DictWriter(buffer, fieldnames=columns)
-        yield "\ufeff"
+        yield "﻿"
         writer.writeheader()
         for track in tracks:
             writer.writerow(track)

@@ -46,10 +46,9 @@ class Settings:
     cookie_secure: bool
 
     # --- Storage ------------------------------------------------------------
-    # Where finished audio files live (a bind mount, visible in Explorer).
-    music_dir: Path
-    # Where the SQLite database lives (a Docker named volume).
-    db_dir: Path
+    # The library folder (a bind mount): music folders, _INTAKE, _ARCHIVE,
+    # _PLAYLISTS and library.db all live directly inside it.
+    library_dir: Path
 
     # --- Audio --------------------------------------------------------------
     # Target format for new downloads, one of SUPPORTED_AUDIO_FORMATS.
@@ -58,18 +57,23 @@ class Settings:
     # --- Derived paths (computed, not read from the environment) -----------
     @property
     def db_path(self) -> Path:
-        """Full path to the SQLite database file."""
-        return self.db_dir / "library.sqlite3"
+        """The library database, at the base of the library folder."""
+        return self.library_dir / "library.db"
+
+    @property
+    def intake_dir(self) -> Path:
+        """Downloaded tracks that have not been entered properly yet."""
+        return self.library_dir / "_INTAKE"
 
     @property
     def incoming_dir(self) -> Path:
         """
-        Scratch space for in-progress downloads. It sits INSIDE the music
-        folder (as a hidden dot-folder) on purpose: moving a finished file from
-        here to its final place is then a same-filesystem rename, which is
-        instant and cannot leave a half-copied file behind.
+        Scratch space for in-progress downloads. It sits INSIDE the library
+        folder on purpose: moving a finished file from here to its place is
+        then a same-filesystem rename, which is instant and cannot leave a
+        half-copied file behind.
         """
-        return self.music_dir / ".incoming"
+        return self.intake_dir / ".tmp"
 
     # ------------------------------------------------------------------------
     @classmethod
@@ -90,33 +94,21 @@ class Settings:
                 f"Choose one of: {', '.join(sorted(SUPPORTED_AUDIO_FORMATS))}."
             )
 
-        music_dir = Path(os.environ.get("MUSIC_DIR", "/data/music"))
-        db_dir = Path(os.environ.get("DB_DIR", "/data/db"))
+        library_dir = Path(os.environ.get("LIBRARY_DIR", "/data/music"))
 
-        # The session secret may be given explicitly; otherwise it is generated
-        # once and stored next to the database so logins survive restarts.
+        # The session secret signs the login cookie. Set it in .env so logins
+        # survive restarts; if it is empty, a random one is made at every start
+        # (everyone has to log in again after a restart, nothing else breaks).
         session_secret = os.environ.get("SESSION_SECRET", "").strip()
         if not session_secret:
-            session_secret = _load_or_create_secret(db_dir / ".session_secret")
+            session_secret = secrets.token_urlsafe(48)
 
         return cls(
             password=password,
             api_token=os.environ.get("API_TOKEN", "").strip(),
             session_secret=session_secret,
             cookie_secure=_env_bool("COOKIE_SECURE", False),
-            music_dir=music_dir,
-            db_dir=db_dir,
+            library_dir=library_dir,
             audio_format=audio_format,
         )
 
-
-def _load_or_create_secret(path: Path) -> str:
-    """Return the stored session secret, creating a random one on first run."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if path.exists():
-        existing = path.read_text(encoding="utf-8").strip()
-        if existing:
-            return existing
-    new_secret = secrets.token_urlsafe(48)
-    path.write_text(new_secret, encoding="utf-8")
-    return new_secret

@@ -2,17 +2,15 @@
 # music-server / docker-compose.yml
 # =============================================================================
 # Runs the music server: builds the image from the Dockerfile in this folder and
-# wires up its port, volumes and environment.
+# wires up its port, the library folder and the environment.
 #
 # Usage (from this folder):
-#   1. copy .env.example to .env and edit the password
+#   1. copy .env.example to .env and set the password
 #   2. docker compose up --build
 #   3. open http://localhost:8001
 #
 # This file also works unchanged when it is pulled in by the parent compose file
 # at ../docker-compose.yml, because every path below is relative to this folder.
-# Running it on its own starts the music server without a Cloudflare tunnel,
-# which is what you want for local testing.
 # =============================================================================
 
 # Explicit project name: Compose can't use the dots in the folder name.
@@ -26,36 +24,18 @@ services:
     # Settings come from the .env file next to this compose file.
     env_file: .env
 
-    # Host port : container port. Bound to loopback only, like the api service,
-    # because public access goes through the Cloudflare tunnel rather than
-    # through this port. Drop the "127.0.0.1:" part to reach it from another
-    # machine on the local network.
-    #
-    # The host port is 8001 because the api service already uses 8000 on this
-    # machine, and two containers cannot share one host port. MUSIC_PORT in
-    # .env overrides it.
+    # Host port : container port. Bound to loopback only, because public access
+    # goes through the Cloudflare tunnel rather than through this port. Drop the
+    # "127.0.0.1:" part to reach it from another machine on the local network.
+    # 8001 because the api service already uses 8000 on this machine.
     ports:
       - "127.0.0.1:${MUSIC_PORT:-8001}:8000"
 
     volumes:
-      # The music library is a BIND MOUNT so the files show up as a normal
-      # folder (./data/music) that you can open in Explorer, back up, or copy.
+      # The whole library is a BIND MOUNT: the folder ./data/music next to this
+      # file, visible in Explorer. library.db sits directly in it, next to the
+      # music folders, _INTAKE, _ARCHIVE and _PLAYLISTS.
       - ./data/music:/data/music
-      # The SQLite database (and the auto-generated session secret) live in a
-      # Docker NAMED VOLUME. SQLite is faster and more reliable on a Docker
-      # volume than on a Windows bind mount (file locking is the usual problem).
-      - music-db:/data/db
 
     # Restart automatically after a crash or a reboot, unless you stop it by hand.
     restart: unless-stopped
-
-# Named volumes are managed by Docker. Inspect with `docker volume ls`.
-# WARNING: `docker compose down -v` deletes these volumes (and the database).
-volumes:
-  music-db:
-    # The explicit name matters. Without it, Docker prefixes the volume with the
-    # Compose project name, which differs depending on whether this file is run
-    # on its own or through the parent compose file - so each way of starting it
-    # would get its own separate, empty database. A fixed name means one
-    # database either way.
-    name: music-db

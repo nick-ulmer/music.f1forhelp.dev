@@ -35,9 +35,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Application code.
 COPY app ./app
 
-# Default locations inside the container (compose mounts volumes onto these).
-ENV MUSIC_DIR=/data/music \
-    DB_DIR=/data/db
+# The library folder inside the container (compose bind-mounts ./data/music here).
+ENV LIBRARY_DIR=/data/music
 
 EXPOSE 8000
 

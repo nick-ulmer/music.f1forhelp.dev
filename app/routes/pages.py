@@ -6,7 +6,7 @@ see main.py. The endpoints it documents still require authentication.)
 
 The pages themselves are plain static HTML files in app/web/pages/. All the
 dynamic behaviour happens in the browser: app.js calls the JSON endpoints
-(/ingest, /jobs, /tracks, ...), which are defined in the other routers.
+(/tracks, /folders, /genres, /albums, ...), which are defined in the other routers.
 """
 
 from __future__ import annotations

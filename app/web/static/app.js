@@ -11,6 +11,9 @@
    - the track editor (Edit button on each row): fields, cover, folder;
      archive, back to _INTAKE and delete are all done there
    - Cancel button on queued and running downloads
+   - the Playlists tab: manual playlists (create, rename, archive, sync,
+     reorder, remove) and the folder playlist switches; "+ Playlist" on each
+     library row adds the track to the playlist chosen above the table
 
    Security note: every piece of text that came from the server (titles,
    artists, URLs, error messages) is inserted with textContent, never
@@ -204,7 +207,10 @@ function onDocumentKeyDown(event) {
 }
 
 // Capture phase, so scrolling inside the table (not just the page) is caught.
-function onViewportChange() {
+// Scrolling the panel's own list is ignored: re-positioning measures the panel
+// at full height, which would throw its scroll position back to the top.
+function onViewportChange(event) {
+  if (event && event.type === "scroll" && columnsPanel.contains(event.target)) return;
   positionColumnsPanel();
 }
 
@@ -318,10 +324,12 @@ function renderTable() {
 
   // Row buttons are built fresh below, so forget the ones just replaced.
   rowPlayButtons.clear();
+  rowAddButtons.length = 0;
 
   tracksHead.replaceChildren(...columns.map((c) => el("th", "", c.label)), actionsHead);
   tracksBody.replaceChildren(...currentTracks.map((track) => renderTrackRow(track, columns)));
   refreshPlayerUi();  // label the new Play/Stop buttons
+  refreshAddButtons();
 
   // The button was just replaced, so an open panel is re-anchored to the new one.
   if (columnsMenuOpen) positionColumnsPanel();
@@ -358,7 +366,13 @@ function renderTrackRow(track, columns) {
     edit.addEventListener("click", () => openEditor(track.song_id));
   }
 
-  actions.append(edit, play, download);
+  const addToPlaylist = el("button", "button secondary small", "+ Playlist");
+  addToPlaylist.type = "button";
+  addToPlaylist.dataset.status = track.status;
+  addToPlaylist.addEventListener("click", () => addTrackToPlaylist(track, addToPlaylist));
+  rowAddButtons.push(addToPlaylist);
+
+  actions.append(edit, play, addToPlaylist, download);
   row.append(actions);
   return row;
 }
@@ -884,8 +898,272 @@ ed("confirm-yes").addEventListener("click", async () => {
 // Esc closes the dialog without saving; keep the state tidy when it does.
 editor.addEventListener("close", () => { if (editing) closeEditor(); });
 
+
+// --- Tabs -------------------------------------------------------------------
+
+const tabs = {
+  library: [document.getElementById("tab-button-library"), document.getElementById("tab-library")],
+  playlists: [document.getElementById("tab-button-playlists"), document.getElementById("tab-playlists")],
+};
+
+function showTab(name) {
+  for (const [key, [button, panel]] of Object.entries(tabs)) {
+    button.classList.toggle("active", key === name);
+    panel.classList.toggle("hidden", key !== name);
+  }
+  if (name === "playlists") {
+    loadPlaylists().catch((error) => console.error(error));
+    loadFolderPlaylists().catch((error) => console.error(error));
+  }
+}
+tabs.library[0].addEventListener("click", () => showTab("library"));
+tabs.playlists[0].addEventListener("click", () => showTab("playlists"));
+
+// --- "+ Playlist" on library rows ------------------------------------------
+// The list above the table chooses which playlist the row buttons add to.
+// Only active tracks can be added (intake and archived tracks cannot).
+
+const addTarget = document.getElementById("add-target");
+const rowAddButtons = [];
+let playlistsCache = [];
+
+function refreshAddTargets() {
+  const chosen = addTarget.value;
+  addTarget.replaceChildren(option("", "+ Playlist adds to…"),
+    ...playlistsCache.filter((p) => p.status === "active").map((p) => option(String(p.id), p.name)));
+  addTarget.value = playlistsCache.some((p) => String(p.id) === chosen && p.status === "active") ? chosen : "";
+  refreshAddButtons();
+}
+
+function refreshAddButtons() {
+  for (const button of rowAddButtons) {
+    const active = button.dataset.status === "active";
+    button.disabled = !addTarget.value || !active;
+    button.title = !active ? "Only active tracks can be added to playlists"
+      : !addTarget.value ? "Choose a playlist above the table first" : "";
+  }
+}
+addTarget.addEventListener("change", refreshAddButtons);
+
+async function addTrackToPlaylist(track, button) {
+  const id = addTarget.value;
+  if (!id) return;
+  button.disabled = true;
+  try {
+    const playlist = await api(`/playlists/${id}/tracks`, {
+      method: "POST", body: JSON.stringify({ song_ids: [track.song_id] }) });
+    button.textContent = "Added";
+    setTimeout(() => { button.textContent = "+ Playlist"; refreshAddButtons(); }, 1200);
+    updateCachedPlaylist(playlist);
+  } catch (error) {
+    alertInPage(error.message);
+    refreshAddButtons();
+  }
+}
+
+function updateCachedPlaylist(playlist) {
+  const index = playlistsCache.findIndex((p) => p.id === playlist.id);
+  if (index >= 0) playlistsCache[index] = { ...playlistsCache[index], ...playlist };
+  if (openPlaylistId === playlist.id) renderPlaylist(playlist);
+  renderPlaylistList();
+}
+
+// --- Playlists tab ----------------------------------------------------------
+// Every change is saved at once (there is no separate Save): the server
+// rewrites the playlist files after each one.
+
+const plItems = document.getElementById("pl-items");
+const plError = document.getElementById("pl-error");
+const plShowArchived = document.getElementById("pl-show-archived");
+const plDetailError = document.getElementById("pl-detail-error");
+const pl = (name) => document.getElementById(`pl-${name}`);
+let openPlaylistId = null;
+let openEntries = [];   // the open playlist's entries, in order
+
+function showError(node, message) {
+  node.textContent = message;
+  node.classList.toggle("hidden", !message);
+}
+
+async function loadPlaylists() {
+  playlistsCache = await api("/playlists");
+  renderPlaylistList();
+  refreshAddTargets();
+}
+
+function renderPlaylistList() {
+  const shown = playlistsCache.filter((p) => plShowArchived.checked || p.status === "active");
+  plItems.replaceChildren(...shown.map((p) => {
+    const item = el("li");
+    const button = el("button", p.id === openPlaylistId ? "selected" : "");
+    button.type = "button";
+    button.append(el("span", p.status === "archived" ? "archived" : "", p.name),
+                  el("span", "muted", p.status === "archived" ? `archived · ${p.tracks}` : String(p.tracks)));
+    button.addEventListener("click", () => openPlaylist(p.id));
+    item.append(button);
+    return item;
+  }));
+  if (!shown.length) plItems.append(el("li", "muted", "No playlists yet."));
+}
+plShowArchived.addEventListener("change", renderPlaylistList);
+
+pl("new").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  showError(plError, "");
+  const name = pl("new-name").value.trim();
+  if (!name) return;
+  try {
+    const playlist = await api("/playlists", { method: "POST", body: JSON.stringify({ name }) });
+    pl("new-name").value = "";
+    await loadPlaylists();
+    openPlaylist(playlist.id);
+  } catch (error) {
+    showError(plError, error.message);
+  }
+});
+
+async function openPlaylist(id) {
+  openPlaylistId = id;
+  showError(plDetailError, "");
+  try {
+    renderPlaylist(await api(`/playlists/${id}`));
+  } catch (error) {
+    showError(plDetailError, error.message);
+  }
+  renderPlaylistList();
+}
+
+function renderPlaylist(playlist) {
+  openEntries = playlist.entries;
+  pl("none").classList.add("hidden");
+  pl("open").classList.remove("hidden");
+  pl("name").value = playlist.name;
+  pl("archive").textContent = playlist.status === "archived" ? "Unarchive" : "Archive";
+  pl("sync").checked = !!playlist.sync;
+  pl("sync").disabled = playlist.status === "archived";
+  pl("status").textContent = playlist.status === "archived"
+    ? "Archived: never synced" : (playlist.sync ? "Synced" : "Not synced");
+  pl("file").textContent = playlist.file;
+  pl("download").href = `/playlists/${playlist.id}/file`;
+  pl("empty").classList.toggle("hidden", openEntries.length > 0);
+  pl("entries").replaceChildren(...openEntries.map(renderEntry));
+}
+
+function renderEntry(entry, index) {
+  const row = el("tr", entry.in_file ? "" : "not-in-file");
+  row.draggable = true;
+  row.dataset.index = String(index);
+  row.append(el("td", "handle", `${index + 1} ⋮⋮`), el("td", "title", entry.title || ""),
+             el("td", "", entry.artist || ""), el("td", "wrap", entry.folder),
+             el("td", "", formatDuration(entry.duration_s)),
+             el("td", "muted", entry.in_file ? "" : `${entry.status}: left out of the file`));
+  const actions = el("td", "actions");
+  const up = el("button", "button secondary small", "↑");
+  const down = el("button", "button secondary small", "↓");
+  const remove = el("button", "button danger small", "Remove");
+  for (const b of [up, down, remove]) b.type = "button";
+  up.disabled = index === 0;
+  down.disabled = index === openEntries.length - 1;
+  up.addEventListener("click", () => moveEntry(index, index - 1));
+  down.addEventListener("click", () => moveEntry(index, index + 1));
+  remove.addEventListener("click", () => saveOrder(openEntries.filter((_, i) => i !== index)));
+  actions.append(up, down, remove);
+  row.append(actions);
+
+  // Drag a row onto another to move it there.
+  row.addEventListener("dragstart", (event) => {
+    event.dataTransfer.setData("text/plain", String(index));
+    event.dataTransfer.effectAllowed = "move";
+    row.classList.add("dragging");
+  });
+  row.addEventListener("dragend", () => row.classList.remove("dragging"));
+  row.addEventListener("dragover", (event) => { event.preventDefault(); row.classList.add("drop-target"); });
+  row.addEventListener("dragleave", () => row.classList.remove("drop-target"));
+  row.addEventListener("drop", (event) => {
+    event.preventDefault();
+    row.classList.remove("drop-target");
+    const from = Number(event.dataTransfer.getData("text/plain"));
+    if (Number.isInteger(from) && from !== index) moveEntry(from, index);
+  });
+  return row;
+}
+
+function moveEntry(from, to) {
+  if (to < 0 || to >= openEntries.length) return;
+  const list = [...openEntries];
+  const [moved] = list.splice(from, 1);
+  list.splice(to, 0, moved);
+  saveOrder(list);
+}
+
+async function saveOrder(entries) {
+  showError(plDetailError, "");
+  try {
+    const playlist = await api(`/playlists/${openPlaylistId}/tracks`, {
+      method: "PUT", body: JSON.stringify({ song_ids: entries.map((e) => e.song_id) }) });
+    updateCachedPlaylist(playlist);
+    renderPlaylist(playlist);
+  } catch (error) {
+    showError(plDetailError, error.message);
+  }
+}
+
+async function changePlaylist(change) {
+  showError(plDetailError, "");
+  try {
+    const playlist = await api(`/playlists/${openPlaylistId}`, { method: "POST", body: JSON.stringify(change) });
+    renderPlaylist(playlist);
+    await loadPlaylists();
+  } catch (error) {
+    showError(plDetailError, error.message);
+    openPlaylist(openPlaylistId);  // show the saved state again
+  }
+}
+
+pl("rename").addEventListener("click", () => changePlaylist({ name: pl("name").value }));
+pl("name").addEventListener("keydown", (event) => {
+  if (event.key === "Enter") changePlaylist({ name: pl("name").value });
+});
+pl("archive").addEventListener("click", () => {
+  const archived = pl("archive").textContent === "Unarchive";
+  changePlaylist({ status: archived ? "active" : "archived" });
+});
+pl("sync").addEventListener("change", () => changePlaylist({ sync: pl("sync").checked }));
+
+// --- Folder playlists -------------------------------------------------------
+
+async function loadFolderPlaylists() {
+  const folders = await api("/folder-playlists");
+  document.getElementById("fp-rows").replaceChildren(...folders.map((f) => {
+    const row = el("tr");
+    const label = el("label", "check");
+    const box = el("input");
+    box.type = "checkbox";
+    box.checked = !!f.playlist;
+    box.addEventListener("change", async () => {
+      box.disabled = true;
+      try {
+        await api("/folder-playlists", { method: "POST",
+          body: JSON.stringify({ folder: f.folder, playlist: box.checked }) });
+      } catch (error) {
+        box.checked = !box.checked;
+        showError(plError, error.message);
+      } finally {
+        box.disabled = false;
+      }
+    });
+    label.append(box, el("span", "", f.file.replace("_PLAYLISTS/Folders/", "")));
+    const cell = el("td");
+    cell.append(label);
+    row.append(cell, el("td", "wrap", f.folder), el("td", "", String(f.tracks)),
+               el("td", "muted", f.sync ? "yes" : "no"));
+    return row;
+  }));
+}
+
 // --- Start ------------------------------------------------------------------
 buildColumnsPanel();
 loadFilters().catch((error) => console.error(error));
 loadTracks();
+loadPlaylists().catch((error) => console.error(error));  // fills "+ Playlist adds to"
 pollLoop();

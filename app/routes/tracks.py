@@ -12,7 +12,8 @@ Every track is a row of the v_tracks view: the tracks table plus the computed
 filename, path, albumartist, top_folder, folder_sync and comment_tag.
 
 Archiving and moving back to _INTAKE are edits that change the folder; the
-status follows the folder (see services/editor.py).
+status follows the folder (see services/editor.py). After an edit or delete
+the playlist files are rewritten (services/playlists.py).
 Authentication is applied by the central router in routes/__init__.py.
 """
 
@@ -28,7 +29,7 @@ from pydantic import BaseModel, Field
 from app import db
 from app.config import Settings
 from app.routes.deps import get_settings, get_track_or_404
-from app.services import covers, editor
+from app.services import covers, editor, playlists
 from app.services.ytdlp import validate_url
 from app.services.errors import IngestError
 
@@ -131,12 +132,15 @@ async def edit_track(
                 raise editor.EditError("Choose a cover image.")
             raw = await cover.read(covers.MAX_IMAGE_BYTES + 1)
             jpeg = await run_in_threadpool(covers.to_jpeg, raw)
-        return await run_in_threadpool(editor.edit_track, settings, track["song_id"], changes,
-                                       folder, cover_action, jpeg)
+        result = await run_in_threadpool(editor.edit_track, settings, track["song_id"], changes,
+                                         folder, cover_action, jpeg)
     except covers.CoverError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except editor.EditError as exc:
         raise HTTPException(status_code=exc.status, detail=str(exc))
+    # Paths, titles or status may have changed: bring the playlist files in line.
+    await run_in_threadpool(playlists.write_all, settings.library_dir, settings.db_path)
+    return result
 
 
 @router.delete("/tracks/{song_id}")
@@ -144,6 +148,8 @@ def delete_track(track: dict[str, Any] = Depends(get_track_or_404),
                  settings: Settings = Depends(get_settings)) -> dict[str, Any]:
     """Delete the file; the row stays with status 'deleted'. Cannot be undone."""
     try:
-        return editor.delete_track(settings, track["song_id"])
+        result = editor.delete_track(settings, track["song_id"])
     except editor.EditError as exc:
         raise HTTPException(status_code=exc.status, detail=str(exc))
+    playlists.write_all(settings.library_dir, settings.db_path)
+    return result

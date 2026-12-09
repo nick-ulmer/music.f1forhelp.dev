@@ -11,6 +11,7 @@ Layout
     library.py    GET /folders, GET /genres, GET /albums
     downloads.py  GET /tracks/{song_id}/download, GET /downloads/zip,
                   GET /database, GET /database.csv
+    playlists.py  /playlists..., /folder-playlists
     deps.py       small shared helpers (settings lookup, "track or 404")
 
 How they are combined
@@ -30,7 +31,7 @@ To add a new group of endpoints: create a file here with its own
 from fastapi import APIRouter, Depends
 
 from app.auth import require_auth
-from app.routes import downloads, ingest, library, pages, tracks
+from app.routes import downloads, ingest, library, pages, playlists, tracks
 
 # Every endpoint in this router requires a login cookie or a bearer token.
 api_router = APIRouter(dependencies=[Depends(require_auth)])
@@ -38,6 +39,7 @@ api_router.include_router(ingest.router)
 api_router.include_router(tracks.router)
 api_router.include_router(library.router)
 api_router.include_router(downloads.router)
+api_router.include_router(playlists.router)
 
 # What main.py mounts: browser pages + the protected API groups.
 router = APIRouter()

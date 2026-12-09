@@ -11,6 +11,10 @@
 
     <header class="top">
       <h1>Music Server</h1>
+      <nav class="tabs" aria-label="Sections">
+        <button id="tab-button-library" class="tab active" type="button">Library</button>
+        <button id="tab-button-playlists" class="tab" type="button">Playlists</button>
+      </nav>
       <div class="row">
         <a class="button secondary small" href="/docs" target="_blank">API docs</a>
         <form method="post" action="/logout">
@@ -19,6 +23,7 @@
       </div>
     </header>
 
+    <div id="tab-library">
     <!-- Add a track ---------------------------------------------------- -->
     <section class="card">
       <h2>Add tracks</h2>
@@ -44,6 +49,9 @@
         <a class="button secondary" id="zip-link" href="/downloads/zip">Download shown (zip)</a>
         <a class="button secondary" href="/database">Database (.db)</a>
         <a class="button secondary" href="/database.csv">Database (.csv)</a>
+        <select id="add-target" aria-label="Playlist that + Playlist adds to">
+          <option value="">+ Playlist adds to…</option>
+        </select>
       </div>
       <!-- Filters. Every list is filled by app.js from the database. -->
       <div class="filters">
@@ -69,6 +77,62 @@
       </div>
       <p id="empty" class="muted hidden">No tracks match.</p>
     </section>
+    </div>
+
+    <!-- Playlists tab -------------------------------------------------- -->
+    <div id="tab-playlists" class="hidden">
+      <section class="card">
+        <h2>Playlists</h2>
+        <div class="playlists-layout">
+          <div class="pl-list">
+            <form id="pl-new" class="row">
+              <input id="pl-new-name" type="text" placeholder="New playlist name" maxlength="150">
+              <button type="submit">Create</button>
+            </form>
+            <label class="check"><input id="pl-show-archived" type="checkbox"> Show archived</label>
+            <ul id="pl-items" class="pl-items"></ul>
+            <p id="pl-error" class="error hidden"></p>
+          </div>
+          <div class="pl-detail">
+            <p id="pl-none" class="muted">Choose a playlist, or create one. Add tracks with the
+              "+ Playlist" button in the library.</p>
+            <div id="pl-open" class="hidden">
+              <div class="row pl-head">
+                <input id="pl-name" type="text" maxlength="150" aria-label="Playlist name">
+                <button id="pl-rename" class="secondary" type="button">Rename</button>
+                <button id="pl-archive" class="secondary" type="button">Archive</button>
+              </div>
+              <div class="row pl-meta">
+                <label class="check"><input id="pl-sync" type="checkbox"> Sync to devices</label>
+                <span id="pl-status" class="muted"></span>
+                <a id="pl-download" class="button secondary small" href="#">Download .m3u8</a>
+              </div>
+              <div class="muted small-text">File: <span id="pl-file"></span></div>
+              <p id="pl-detail-error" class="error hidden"></p>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>#</th><th>Title</th><th>Artist</th><th>Folder</th><th>Length</th><th></th><th></th></tr></thead>
+                  <tbody id="pl-entries"></tbody>
+                </table>
+              </div>
+              <p id="pl-empty" class="muted hidden">No tracks yet.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Folder playlists</h2>
+        <p class="muted small-text">Generated from a folder and its subfolders (active tracks only),
+          written to _PLAYLISTS/Folders/. Switch one on or off here.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Playlist</th><th>Folder</th><th>Tracks</th><th>Synced</th></tr></thead>
+            <tbody id="fp-rows"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
 
   </div>
 

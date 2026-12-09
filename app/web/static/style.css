@@ -319,6 +319,33 @@ body.player-open { padding-bottom: 76px; }
 .job .state.cancelled { color: var(--muted); }
 .job .job-actions { grid-column: 2; text-align: right; }
 
+/* ---- Tabs and playlists ----------------------------------------------- */
+.tabs { display: flex; gap: 4px; margin-right: auto; margin-left: 24px; }
+.tab { background: transparent; color: var(--text); border-color: transparent; padding: 6px 14px; }
+.tab.active { border-color: var(--border); background: var(--surface); font-weight: 600; }
+.table-tools select {
+  padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--bg); color: var(--text); font: inherit; max-width: 260px;
+}
+.playlists-layout { display: grid; grid-template-columns: 280px 1fr; gap: 20px; }
+@media (max-width: 800px) { .playlists-layout { grid-template-columns: 1fr; } }
+.pl-list { display: flex; flex-direction: column; gap: 8px; }
+.pl-items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.pl-items button {
+  width: 100%; text-align: left; background: transparent; color: var(--text);
+  border-color: transparent; display: flex; justify-content: space-between; gap: 8px;
+}
+.pl-items button.selected { background: var(--bg); border-color: var(--border); }
+.pl-items .archived { color: var(--muted); }
+.check { display: flex; gap: 8px; align-items: center; font-size: 14px; }
+.check input { accent-color: var(--accent); }
+.pl-head input { flex: 1; }
+.pl-meta { margin: 10px 0 4px; flex-wrap: wrap; }
+#pl-entries tr.not-in-file td { color: var(--muted); }
+#pl-entries tr.dragging { opacity: 0.4; }
+#pl-entries tr.drop-target td { border-top: 2px solid var(--accent); }
+#pl-entries td.handle { cursor: grab; color: var(--muted); }
+
 /* ---- Login page --------------------------------------------------------- */
 .login-box { max-width: 340px; margin: 18vh auto 0; }
 .login-box h1 { font-size: 20px; margin: 0 0 16px; }

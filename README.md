@@ -6,7 +6,8 @@ database is the source of truth: tags and file names are written from it.
 
 The server shows the library on a web page and through an API, downloads new
 tracks from URLs into `_INTAKE`, lets you review and edit every track (one
-editor for intake and library tracks), and serves files, zips and the database.
+editor for intake and library tracks), keeps the playlists in `_PLAYLISTS`, and
+serves files, zips and the database.
 
 ```
 music.f1forhelp.dev/
@@ -31,7 +32,7 @@ data/music/
     .tmp/          scratch space for downloads (cleared at every start)
     .edit/         the editor's work folder (never cleared automatically)
   _ARCHIVE/        kept for history, not synced by default
-  _PLAYLISTS/      generated .m3u8 files
+  _PLAYLISTS/      playlist files, written by the server (see Playlists)
 ```
 
 The server refuses to start if `library.db` is missing or has a different
@@ -78,8 +79,9 @@ Background mode: `docker compose up -d --build`, logs: `docker compose logs -f`.
   video. Progress shows under Downloads, with a Cancel button per job.
 * **Library:** every track, filtered by folder (subfolders included), status,
   genre and album, plus a search box (title, artist, album, folder, song ID).
-  The Columns button chooses which fields show. Each row has Edit, Play and
-  Download. "Download shown (zip)" zips whatever the filters show.
+  The Columns button chooses which fields show. Each row has Edit, Play,
+  + Playlist and Download. "+ Playlist" adds the track to the playlist chosen
+  in the list above the table (active tracks only). "Download shown (zip)" zips whatever the filters show.
 * **Database (.db / .csv):** a consistent copy of library.db, or every track as
   CSV.
 
@@ -110,6 +112,38 @@ has succeeded. If anything fails, the database is rolled back and the original
 file stays where it was. The server never overwrites another file. If a crash
 ever leaves files in `_INTAKE/.edit`, the server logs them at startup; check
 them by hand.
+
+## Playlists
+
+The Playlists tab (top of the page) has two parts.
+
+**Manual playlists** (tables `playlists` and `playlist_tracks`): create, rename,
+archive or unarchive, switch sync on or off, reorder (drag a row, or the up and
+down buttons) and remove tracks. Every change is saved at once. Playlists are
+archived, never deleted. Only active tracks can be added; the same track may
+appear more than once. A track that is later archived, deleted or moved back
+to `_INTAKE` stays in the playlist (shown greyed) but is left out of the file.
+
+**Folder playlists:** one switch per folder (`folders.playlist`). A folder
+playlist holds the folder and its subfolders, active tracks only, and is never
+edited by hand.
+
+Files, all UTF-8, one relative path per line, no `#EXTM3U` or `#EXTINF` lines:
+
+```
+_PLAYLISTS/Name.m3u8                      manual, active
+_PLAYLISTS/_ARCHIVE/Name.m3u8             manual, archived (never synced)
+_PLAYLISTS/Folders/Game - Hollow Knight.m3u8   folder playlist ("/" becomes " - ")
+```
+
+e.g. `../Electronic/_Misc/Title [05ce].mp3`, so they keep working when the
+library folder is copied to another device.
+
+The server owns `_PLAYLISTS/`: at startup and after every edit, delete,
+playlist change or folder switch it rewrites the files whose content changed
+and removes `.m3u8` files there that no playlist produces any more (renamed,
+archived, folder switched off). Other files in it are left alone. Changes made
+in DB Browser are picked up at the next start.
 
 ## Intake
 
@@ -178,6 +212,12 @@ docs: <http://localhost:8001/docs>.
 | POST | `/covers/fetch` | `{"url": "..."}` returns a JPEG from an image or video link (editor preview; saves nothing) |
 | GET | `/tracks/{song_id}/download` | the audio file (supports HTTP Range) |
 | GET | `/folders`, `/genres`, `/albums` | the library's structure, with track counts |
+| GET, POST | `/playlists` | list manual playlists; create one `{"name": "..."}` |
+| GET, POST | `/playlists/{id}` | one playlist with its tracks; change `name`, `status`, `sync`, `notes` |
+| PUT | `/playlists/{id}/tracks` | set the whole order `{"song_ids": [...]}` (reorder, remove) |
+| POST | `/playlists/{id}/tracks` | add tracks at the end `{"song_ids": [...]}` |
+| GET | `/playlists/{id}/file` | the playlist's .m3u8 |
+| GET, POST | `/folder-playlists` | folders with their playlist switch; set one `{"folder": "...", "playlist": true}` |
 | GET | `/downloads/zip` | zip of tracks; same filters as `/tracks`, or `ids=0001,05ce` |
 | GET | `/database` | consistent copy of library.db |
 | GET | `/database.csv` | every track as CSV |
@@ -201,11 +241,13 @@ deleted tracks are left out. `genre=(none)` / `album=(none)` find tracks without
 | `routes/tracks.py` | `/tracks`, edit, delete, cover, `/covers/fetch` |
 | `routes/library.py` | `/folders`, `/genres`, `/albums` |
 | `routes/downloads.py` | file, zip and database downloads |
+| `routes/playlists.py` | `/playlists...`, `/folder-playlists` |
 | `routes/deps.py` | shared helpers (settings lookup, "track or 404") |
 | `services/ytdlp.py` | the only code that talks to yt-dlp |
 | `services/tagging.py` | first-pass track info (as the site gives it), thumbnail embedding |
 | `services/covers.py` | read, convert (ffmpeg to JPEG), fetch and write cover art |
 | `services/editor.py` | one-step edit (fields, folder/status, cover) and delete |
+| `services/playlists.py` | playlist changes and the .m3u8 writer |
 | `services/tagwriter.py` | makes a file match its database row: tags, move/rename, size + hash |
 | `services/intake.py` | the intake pipeline |
 | `services/library.py` | safe lookup of files inside the library folder |
@@ -224,4 +266,4 @@ docker compose up -d
 ## Not built yet
 
 Bulk edits, restoring deleted tracks, creating albums/genres/folders from the
-page, playlists, the updated Android app, backups.
+page, the updated Android app (sync uses the sync flags stored now), backups.

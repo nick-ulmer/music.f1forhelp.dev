@@ -23,7 +23,7 @@ from app import routes
 from app.config import Settings
 from app.db import check_db
 from app.jobs import JobManager
-from app.services import intake
+from app.services import intake, playlists
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
 
@@ -53,6 +53,10 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         logging.getLogger(__name__).warning(
             "%s is not empty: an edit was interrupted. Check these files by hand: %s",
             settings.edit_dir, ", ".join(leftovers))
+
+    # Bring _PLAYLISTS/ in line with the database (also picks up changes made
+    # in DB Browser while the server was stopped).
+    playlists.write_all(settings.library_dir, settings.db_path)
 
     jobs = JobManager(lambda job: intake.ingest_url(job, settings))
 
